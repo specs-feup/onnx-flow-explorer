@@ -25,6 +25,8 @@ interface NodePopupProps {
     cytoscapeLayout?: any;
     nodeColor?: string;
     onNodeSelected?: (node: any, pos: { x: number; y: number }) => void;
+    onHighlightNodes?: (nodeIds: string[]) => void;
+    onFocusNode?: (nodeId: string) => void;
 }
 
 export default function NodePopup({
@@ -36,6 +38,8 @@ export default function NodePopup({
     cytoscapeLayout,
     nodeColor,
     onNodeSelected,
+    onHighlightNodes,
+    onFocusNode,
 }: NodePopupProps) {
     const [showLoopWindow, setShowLoopWindow] = useState(false);
     const [activeRegionIdx, setActiveRegionIdx] = useState(0);
@@ -357,9 +361,47 @@ export default function NodePopup({
                             </ul>
                         )}
                         {lineage.derivedNodes.length > 0 && (
-                            <div style={{ marginTop: "4px", color: "#b7eb8f" }}>
-                                Derived: {lineage.derivedNodes.slice(0, 6).join(", ")}
-                                {lineage.derivedNodes.length > 6 ? "..." : ""}
+                            <div style={{ marginTop: "6px", display: "flex", flexDirection: "column", gap: "4px" }}>
+                                {onHighlightNodes && (
+                                    <button
+                                        onClick={() => onHighlightNodes(lineage.derivedNodes)}
+                                        style={{
+                                            fontSize: "11px",
+                                            padding: "3px 7px",
+                                            background: "#1c3347",
+                                            color: "#91d5ff",
+                                            border: "1px solid #40a9ff",
+                                            borderRadius: "4px",
+                                            alignSelf: "flex-start",
+                                        }}
+                                    >
+                                        Highlight Derived ({lineage.derivedNodes.length})
+                                    </button>
+                                )}
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
+                                    {lineage.derivedNodes.slice(0, 6).map((nid) => (
+                                        <button
+                                            key={nid}
+                                            onClick={() => onFocusNode?.(nid)}
+                                            style={{
+                                                fontSize: "10px",
+                                                padding: "2px 5px",
+                                                background: "#223326",
+                                                color: "#b7eb8f",
+                                                border: "1px solid #52c41a",
+                                                borderRadius: "4px",
+                                            }}
+                                            title={`Focus ${nid}`}
+                                        >
+                                            {nid}
+                                        </button>
+                                    ))}
+                                    {lineage.derivedNodes.length > 6 && (
+                                        <span style={{ color: "#b7eb8f" }}>
+                                            +{lineage.derivedNodes.length - 6} more
+                                        </span>
+                                    )}
+                                </div>
                             </div>
                         )}
                     </div>

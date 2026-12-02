@@ -15,7 +15,7 @@ import {
     onnx2json,
     type RawOnnxModel,
 } from "@specs-feup/onnx-flow";
-import { createGraphFromCytoscape } from "./CytoscapeLoader.js";
+import { createGraphFromCytoscape, validateCytoscapeGraph } from "./CytoscapeLoader.js";
 import type { UnifiedExplorerJson } from "./ExplorerSerializer.js";
 import {
     EXPLORER_PASS_NAMES,
@@ -356,6 +356,82 @@ export function createExplorerApp(options: ExplorerServerOptions = {}): Explorer
         }
     });
 
+    // Initial pre-transformation snapshot (for side-by-side Before/After comparison)
+    app.get("/api/sessions/:sessionId/initial", requireSession, (_req: Request, res: Response) => {
+        try {
+            const session = res.locals["session"] as ExplorerSession;
+            res.json({ success: true, name: session.name, ...session.getInitialSnapshot() });
+        } catch (error) {
+            res.status(500).json({ success: false, error: String(error) });
+        }
+    });
+
+    // Non-destructive validation diagnostics for Editor Mode
+    app.post("/api/sessions/:sessionId/validate", requireSession, (req: Request, res: Response) => {
+        try {
+            const rawBody = (req.body ?? {}) as {
+                graph?: UnifiedExplorerJson;
+            } & Partial<UnifiedExplorerJson>;
+            const cyJson = (rawBody.graph ?? rawBody) as UnifiedExplorerJson | undefined;
+            if (
+                cyJson === undefined ||
+                !Array.isArray(cyJson.elements.nodes) ||
+                !Array.isArray(cyJson.elements.edges)
+            ) {
+                res.status(400).json({
+                    success: false,
+                    error: "Invalid request payload: missing elements.nodes or elements.edges.",
+                });
+                return;
+            }
+            const report = validateCytoscapeGraph(cyJson);
+            res.json({ success: true, ...report });
+        } catch (error) {
+            res.status(500).json({
+                success: false,
+                error: error instanceof Error ? error.message : String(error),
+            });
+        }
+    });
+
+    // Initial pre-transformation snapshot (for side-by-side Before/After comparison)
+    app.get("/api/sessions/:sessionId/initial", requireSession, (_req: Request, res: Response) => {
+        try {
+            const session = res.locals["session"] as ExplorerSession;
+            res.json({ success: true, name: session.name, ...session.getInitialSnapshot() });
+        } catch (error) {
+            res.status(500).json({ success: false, error: String(error) });
+        }
+    });
+
+    // Non-destructive validation diagnostics for Editor Mode
+    app.post("/api/sessions/:sessionId/validate", requireSession, (req: Request, res: Response) => {
+        try {
+            const rawBody = (req.body ?? {}) as {
+                graph?: UnifiedExplorerJson;
+            } & Partial<UnifiedExplorerJson>;
+            const cyJson = (rawBody.graph ?? rawBody) as UnifiedExplorerJson | undefined;
+            if (
+                cyJson === undefined ||
+                !Array.isArray(cyJson.elements.nodes) ||
+                !Array.isArray(cyJson.elements.edges)
+            ) {
+                res.status(400).json({
+                    success: false,
+                    error: "Invalid request payload: missing elements.nodes or elements.edges.",
+                });
+                return;
+            }
+            const report = validateCytoscapeGraph(cyJson);
+            res.json({ success: true, ...report });
+        } catch (error) {
+            res.status(500).json({
+                success: false,
+                error: error instanceof Error ? error.message : String(error),
+            });
+        }
+    });
+
     // Recompile edited Cytoscape graph back to OnnxGraph
     app.post("/api/sessions/:sessionId/compile", requireSession, (req: Request, res: Response) => {
         try {
@@ -500,6 +576,32 @@ export function createExplorerApp(options: ExplorerServerOptions = {}): Explorer
             res.status(500).json({ success: false, error: String(error) });
         }
     });
+
+    app.post(
+        "/api/sessions/:sessionId/verify",
+        requireSession,
+        async (req: Request, res: Response) => {
+            try {
+                const session = res.locals["session"] as ExplorerSession;
+                const body = (req.body ?? {}) as {
+                    atol?: number;
+                    rtol?: number;
+                    seed?: number;
+                };
+                const report = await session.verifyEquivalence({
+                    ...(typeof body.atol === "number" ? { atol: body.atol } : {}),
+                    ...(typeof body.rtol === "number" ? { rtol: body.rtol } : {}),
+                    ...(typeof body.seed === "number" ? { seed: body.seed } : {}),
+                });
+                res.json({ success: true, report });
+            } catch (error) {
+                res.status(500).json({
+                    success: false,
+                    error: error instanceof Error ? error.message : String(error),
+                });
+            }
+        },
+    );
 
     app.get("/api/sessions/:sessionId/history", requireSession, (_req: Request, res: Response) => {
         try {

@@ -8,9 +8,8 @@
 import CytoscapeComponent from "react-cytoscapejs";
 import fcose from "cytoscape-fcose";
 import cytoscape from "cytoscape";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
 import dagre from "cytoscape-dagre";
-import elk from 'cytoscape-elk';
 import cxtmenu from "cytoscape-cxtmenu";
 import chroma from "chroma-js";
 import expandCollapse from "cytoscape-expand-collapse";
@@ -18,12 +17,22 @@ import expandCollapse from "cytoscape-expand-collapse";
 import defaultStylesheet from "@/styles/cytoscape/default.ts";
 import type { CytoscapeData } from "@/types/Cytoscape.ts";
 
-// Register layout and UI plugins with the Cytoscape core
+// Register core layout and UI plugins eagerly; cytoscape-elk (~1.5 MB) is lazy-loaded on demand.
 cytoscape.use(dagre);
 cytoscape.use(fcose);
-cytoscape.use(elk);
 cytoscape.use(cxtmenu);
 expandCollapse(cytoscape);
+
+let elkLoadPromise: Promise<void> | null = null;
+function ensureElkLoaded(): Promise<void> {
+    if (!elkLoadPromise) {
+        elkLoadPromise = import("cytoscape-elk").then((mod) => {
+            const plugin = (mod as any).default ?? mod;
+            cytoscape.use(plugin);
+        });
+    }
+    return elkLoadPromise;
+}
 
 // --- HELPER FUNCTIONS ---
 
@@ -269,12 +278,36 @@ const setupContextMenus = (
  * @param cy - The Cytoscape core instance
  * @param options - Style parameters including active stylesheet, base nodeColor, and selectedNodeId
  */
-const updateStyles = (cy: cytoscape.Core, { stylesheet, nodeColor, selectedNodeId }: any) => {
+const updateStyles = (
+    cy: cytoscape.Core,
+    { stylesheet, nodeColor, selectedNodeId, highlightedNodeIds = [], errorNodeIds = [] }: any,
+) => {
     cy.nodes().removeStyle("background-color");
     cy.nodes().removeStyle("border-color");
     cy.nodes().removeStyle("border-width");
     if ((!stylesheet || stylesheet === defaultStylesheet) && nodeColor) {
         cy.nodes().style("background-color", nodeColor);
+    }
+    if (Array.isArray(highlightedNodeIds) && highlightedNodeIds.length > 0) {
+        for (const nid of highlightedNodeIds) {
+            const ele = cy.getElementById(nid);
+            if (ele?.nonempty()) {
+                const baseColor = nodeColor || ele.style("background-color") || "#533b6e";
+                ele.style("background-color", chroma(baseColor).brighten(0.8).hex());
+                ele.style("border-color", "#40a9ff");
+                ele.style("border-width", 4);
+            }
+        }
+    }
+    if (Array.isArray(errorNodeIds) && errorNodeIds.length > 0) {
+        for (const nid of errorNodeIds) {
+            const ele = cy.getElementById(nid);
+            if (ele?.nonempty()) {
+                ele.style("background-color", "#6e1c26");
+                ele.style("border-color", "#ff4d4f");
+                ele.style("border-width", 4);
+            }
+        }
     }
     if (selectedNodeId) {
         const selected = cy.getElementById(selectedNodeId);
@@ -286,6 +319,14 @@ const updateStyles = (cy: cytoscape.Core, { stylesheet, nodeColor, selectedNodeI
         }
     }
 };
+
+export interface CanvasActionsHandle {
+    fit: () => void;
+    zoomIn: () => void;
+    zoomOut: () => void;
+    expandAll: () => void;
+    collapseAll: () => void;
+}
 
 // --- MAIN COMPONENT ---
 
@@ -305,6 +346,14 @@ type Props = {
     nodeColor?: string;
     /** Currently selected node ID for visual highlight */
     selectedNodeId?: string | null;
+    /** Optional list of node IDs to highlight (search / lineage / op breakdown) */
+    highlightedNodeIds?: string[];
+    /** Optional list of node IDs failing Editor Mode validation (highlighted in red) */
+    errorNodeIds?: string[];
+    /** Imperative focus/zoom request targeting a specific node ID */
+    focusRequest?: { nodeId: string; seq: number } | null;
+    /** Ref populated with imperative canvas actions (fit, zoom, expandAll, collapseAll) */
+    canvasActionsRef?: MutableRefObject<CanvasActionsHandle | null>;
     /** Callback fired when a node is tapped/selected */
     onNodeSelected?: (node: any, pos: { x: number; y: number }) => void;
     /** Callback fired when an edge is tapped/selected */
@@ -329,7 +378,23 @@ type Props = {
  * @returns JSX element containing the Cytoscape canvas container
  */
 export default function CytoscapeGraph({
-    style, cytoscapeData, layout, stylesheet, nodeColor, selectedNodeId, onNodeSelected, onEdgeSelected, onAddNodeRequested, onEditNodeRequested, onDeleteNodeRequested, onDeleteEdgeRequested, editorMode = false
+    style,
+    cytoscapeData,
+    layout,
+    stylesheet,
+    nodeColor,
+    selectedNodeId,
+    highlightedNodeIds = [],
+    errorNodeIds = [],
+    focusRequest = null,
+    canvasActionsRef,
+    onNodeSelected,
+    onEdgeSelected,
+    onAddNodeRequested,
+    onEditNodeRequested,
+    onDeleteNodeRequested,
+    onDeleteEdgeRequested,
+    editorMode = false,
 }: Props) {
     const cyRef = useRef<cytoscape.Core | null>(null);
     const apiRef = useRef<any>(null);
@@ -376,6 +441,7 @@ export default function CytoscapeGraph({
         }
 
         if (!editorMode) {
+            let cancelled = false;
             expandedRegionsMap.clear();
             try {
                 if (apiRef.current && cy.nodes(":parent").length > 0) {
@@ -384,9 +450,20 @@ export default function CytoscapeGraph({
             } catch {
                 // Ignore expand-collapse edge cases on graphs without compound parents
             }
-            const layoutRunner = cy.layout(layout);
-            layoutRunner.run();
-            cy.fit(undefined, 28);
+            const runSelectedLayout = () => {
+                if (cancelled || cy.destroyed()) return;
+                const layoutRunner = cy.layout(layout);
+                layoutRunner.run();
+                cy.fit(undefined, 28);
+            };
+            if (layout.name === "elk") {
+                void ensureElkLoaded().then(runSelectedLayout);
+            } else {
+                runSelectedLayout();
+            }
+            return () => {
+                cancelled = true;
+            };
         }
     }, [cyInstance, layout, editorMode]);
 
@@ -394,10 +471,76 @@ export default function CytoscapeGraph({
     useEffect(() => {
         const cy = cyInstance && !cyInstance.destroyed() ? cyInstance : null;
         if (cy && cytoscapeData) {
-            updateStyles(cy, { stylesheet, nodeColor, selectedNodeId });
+            updateStyles(cy, { stylesheet, nodeColor, selectedNodeId, highlightedNodeIds, errorNodeIds });
             cy.resize();
         }
-    }, [nodeColor, selectedNodeId, cytoscapeData, stylesheet, cyInstance]);
+    }, [nodeColor, selectedNodeId, highlightedNodeIds, errorNodeIds, cytoscapeData, stylesheet, cyInstance]);
+
+    // 3b. Imperative canvas action handle (Fit / Zoom / Expand / Collapse)
+    useEffect(() => {
+        if (!canvasActionsRef) return;
+        const cy = cyInstance && !cyInstance.destroyed() ? cyInstance : null;
+        if (!cy) {
+            canvasActionsRef.current = null;
+            return;
+        }
+        canvasActionsRef.current = {
+            fit: () => cy.fit(undefined, 28),
+            zoomIn: () =>
+                cy.zoom({
+                    level: Math.min(cy.maxZoom(), cy.zoom() * 1.25),
+                    renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 },
+                }),
+            zoomOut: () =>
+                cy.zoom({
+                    level: Math.max(cy.minZoom(), cy.zoom() / 1.25),
+                    renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 },
+                }),
+            expandAll: () => {
+                handleExpandAll(cy, apiRef.current);
+                cy.layout(layout).run();
+                cy.fit(undefined, 28);
+            },
+            collapseAll: () => {
+                handleCollapseAll(cy, apiRef.current);
+                cy.layout(layout).run();
+                cy.fit(undefined, 28);
+            },
+        };
+        return () => {
+            canvasActionsRef.current = null;
+        };
+    }, [cyInstance, canvasActionsRef, layout]);
+
+    // 3c. Imperative focus / jump-to-node (expands collapsed ancestor if needed)
+    useEffect(() => {
+        if (!focusRequest) return;
+        const cy = cyInstance && !cyInstance.destroyed() ? cyInstance : null;
+        if (!cy) return;
+
+        let target = cy.getElementById(focusRequest.nodeId);
+        const existsInGraph = Boolean(
+            cytoscapeData?.elements?.nodes?.some(
+                (n: any) => n?.data?.id === focusRequest.nodeId,
+            ),
+        );
+        if (target.empty() && existsInGraph && apiRef.current) {
+            // Node exists in graph but is hidden inside a collapsed Loop/If parent
+            const collapsed = cy.nodes(".cy-expand-collapse-collapsed-node");
+            if (collapsed.nonempty()) {
+                handleExpandAll(cy, apiRef.current);
+                cy.layout(layout).run();
+                target = cy.getElementById(focusRequest.nodeId);
+            }
+        }
+        if (target.nonempty()) {
+            cy.animate({
+                center: { eles: target },
+                zoom: Math.max(cy.zoom(), 1.1),
+                duration: 240,
+            });
+        }
+    }, [focusRequest, cyInstance, layout]);
 
     // 4. Events & Context Menus
     useEffect(() => {
@@ -439,7 +582,9 @@ export default function CytoscapeGraph({
                     elements={CytoscapeComponent.normalizeElements(cytoscapeData.elements as any)}
                     style={{ width: "100%", height: "100%" }}
                     stylesheet={stylesheet || defaultStylesheet}
-                    layout={editorMode ? { name: "preset" } : layout}
+                    layout={
+                        editorMode || layout.name === "elk" ? { name: "preset" } : layout
+                    }
                     cy={(cy) => {
                         if (cyRef.current !== cy) {
                             cyRef.current = cy;

@@ -5,12 +5,13 @@
  * and interactive node/edge editing with backend validation & compilation.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import MenuBar from "@/components/MenuBar.tsx";
 import SidePanel from "@/components/SidePanel.tsx";
-import CytoscapeGraph from "@/components/Cytoscape.tsx";
+import CytoscapeGraph, { type CanvasActionsHandle } from "@/components/Cytoscape.tsx";
+import CanvasOverlay from "@/components/visualizer/CanvasOverlay.tsx";
 import NodePopup from "@/components/visualizer/NodeWindow.tsx";
 import EdgePopup from "@/components/visualizer/EdgeWindow.tsx";
 import RestoreModal from "@/components/editor/RestoreModal.tsx";
@@ -18,14 +19,21 @@ import CompileModal from "@/components/editor/CompileModal.tsx";
 import type { CytoscapeData } from "@/types/Cytoscape.ts";
 import {
     compileOnnxModel,
+    fetchInitialSnapshot,
     fetchSchemas,
     fetchSessionState,
     fetchTransformationOpportunities,
     getCachedSchemas,
     regionsToCompoundNodes,
+    validateEditedGraph,
     type TransformationOpportunity,
 } from "@/api/api.ts";
-import { AttributeType, type ExplorerGraphState } from "@/types/Onnx.ts";
+import {
+    AttributeType,
+    type ExplorerGraphState,
+    type ExplorerSnapshot,
+    type ValidationReport,
+} from "@/types/Onnx.ts";
 import "@/styles/App.css";
 import defaultStylesheet from "@/styles/cytoscape/default.ts";
 import { valueNodeExtractor } from "@/utils/ValueNodeExtractor.ts";
@@ -71,8 +79,34 @@ function App() {
     const [isRestoreModalOpen, setRestoreModalOpen] = useState(false);
     const [compileResult, setCompileResult] = useState<{ success: boolean; message: string } | null>(null);
     const [isCompileModalOpen, setCompileModalOpen] = useState(false);
+    const [highlightedNodeIds, setHighlightedNodeIds] = useState<string[]>([]);
+    const [focusRequest, setFocusRequest] = useState<{ nodeId: string; seq: number } | null>(null);
+    const [compareMode, setCompareMode] = useState(false);
+    const [initialSnapshot, setInitialSnapshot] = useState<ExplorerSnapshot | null>(null);
+    const [validationReport, setValidationReport] = useState<ValidationReport | null>(null);
+    const canvasActionsRef = useRef<CanvasActionsHandle | null>(null);
+
+    const errorNodeIds = useMemo(
+        () =>
+            (validationReport?.issues ?? [])
+                .filter((i) => i.severity === "error" && Boolean(i.nodeId))
+                .map((i) => i.nodeId as string),
+        [validationReport],
+    );
 
     const valueNodes = useMemo(() => valueNodeExtractor(cytoscapeData), [cytoscapeData]);
+
+    const handleHighlightNodes = useCallback((nodeIds: string[]) => {
+        setHighlightedNodeIds(nodeIds);
+        if (nodeIds.length > 0) {
+            setFocusRequest((prev) => ({ nodeId: nodeIds[0], seq: (prev?.seq ?? 0) + 1 }));
+        }
+    }, []);
+
+    const handleFocusNode = useCallback((nodeId: string) => {
+        setHighlightedNodeIds([nodeId]);
+        setFocusRequest((prev) => ({ nodeId, seq: (prev?.seq ?? 0) + 1 }));
+    }, []);
 
     const applySessionState = useCallback((state: ExplorerGraphState) => {
         setSessionState((prev) => ({
@@ -82,6 +116,7 @@ function App() {
         const formatted = regionsToCompoundNodes(state.graph);
         setOriginalGraph(formatted);
         setCytoscapeData(formatted);
+        setHighlightedNodeIds([]);
     }, []);
 
     const refreshOpportunities = useCallback(async () => {
@@ -136,6 +171,39 @@ function App() {
         };
     }, [sessionId]);
 
+    const handleToggleCompareMode = async (activate: boolean) => {
+        setCompareMode(activate);
+        if (activate && sessionId && !initialSnapshot) {
+            try {
+                const snap = await fetchInitialSnapshot(sessionId);
+                setInitialSnapshot({
+                    ...snap,
+                    graph: regionsToCompoundNodes(snap.graph),
+                });
+            } catch (err) {
+                console.error("Failed to fetch initial snapshot:", err);
+            }
+        }
+    };
+
+    const handleValidateGraph = async () => {
+        if (!cytoscapeData || !sessionId) return;
+        try {
+            const report = await validateEditedGraph(sessionId, cytoscapeData);
+            setValidationReport(report);
+        } catch (err) {
+            setValidationReport({
+                valid: false,
+                issues: [
+                    {
+                        severity: "error",
+                        message: err instanceof Error ? err.message : String(err),
+                    },
+                ],
+            });
+        }
+    };
+
     const handleCompileModel = async () => {
         if (!cytoscapeData || !sessionId) return;
         try {
@@ -143,6 +211,8 @@ function App() {
             if (res.success && res.state) {
                 sessionStorage.removeItem(SAVED_GRAPH_KEY);
                 sessionStorage.removeItem(PENDING_RESTORE_KEY);
+                setValidationReport(null);
+                setInitialSnapshot(null);
                 applySessionState(res.state);
                 await refreshOpportunities();
                 setCompileResult({
@@ -165,7 +235,9 @@ function App() {
     };
 
     const handleToggleEditorMode = (activate: boolean) => {
+        setValidationReport(null);
         if (activate) {
+            setCompareMode(false);
             const hasPending = sessionStorage.getItem(PENDING_RESTORE_KEY) === "true";
             const savedData = sessionStorage.getItem(SAVED_GRAPH_KEY);
             if (hasPending && savedData) {
@@ -685,6 +757,11 @@ function App() {
                     isActive: editorMode,
                     setMode: handleToggleEditorMode,
                 }}
+                compareMode={{
+                    isActive: compareMode,
+                    setMode: (active) => void handleToggleCompareMode(active),
+                }}
+                onValidateGraph={() => void handleValidateGraph()}
                 onCompileOnnxModel={handleCompileModel}
             />
 
@@ -701,6 +778,7 @@ function App() {
                         borderLeft: "1px solid #444050",
                     }}
                     config={sessionState?.config ?? null}
+                    inputSpecs={sessionState?.inputSpecs ?? []}
                     historyCount={sessionState?.historyCount ?? 0}
                     transformationOps={{
                         ops: transformationOps,
@@ -710,6 +788,7 @@ function App() {
                         applySessionState(nextState);
                         void refreshOpportunities();
                     }}
+                    onHighlightNodes={handleHighlightNodes}
                     editorMode={{
                         isActive: editorMode,
                         setMode: handleToggleEditorMode,
@@ -733,6 +812,8 @@ function App() {
                 cytoscapeStylesheet={cytoscapeStylesheet}
                 cytoscapeLayout={cytoscapeLayout}
                 nodeColor={nodeColor}
+                onHighlightNodes={handleHighlightNodes}
+                onFocusNode={handleFocusNode}
             />
 
             <EdgePopup
@@ -744,50 +825,277 @@ function App() {
                 }}
             />
 
-            <CytoscapeGraph
+            <div
                 style={{
                     gridArea: "cytoscape",
-                    border: "2px solid rgb(74, 70, 82)",
-                    margin: "12px",
-                    borderRadius: "6px",
-                    backgroundColor: "#1d1b20",
+                    position: "relative",
+                    minWidth: 0,
+                    minHeight: 0,
+                    display: "flex",
+                    gap: compareMode && !editorMode ? "8px" : 0,
                 }}
-                cytoscapeData={cytoscapeData}
-                layout={cytoscapeLayout}
-                stylesheet={cytoscapeStylesheet}
-                nodeColor={nodeColor}
-                selectedNodeId={selectedNode?.id ?? null}
-                editorMode={editorMode}
-                onNodeSelected={(node: any, pos: { x: number; y: number }) => {
-                    setSelectedEdge(null);
-                    setEdgePopupPos(null);
-                    setSelectedNode(node);
-                    setPopupPos(pos);
-                }}
-                onEdgeSelected={(edge: any, pos: { x: number; y: number }) => {
-                    setSelectedEdge(edge);
-                    setEdgePopupPos(pos);
-                    setSelectedNode(null);
-                    setPopupPos(null);
-                }}
-                onAddNodeRequested={(pos) => {
-                    setNewNodePos(pos);
-                    setNodeToEdit(null);
-                    setSidePanelVisibility(true);
-                    setEditorMode(true);
-                }}
-                onEditNodeRequested={(node: any) => {
-                    setSelectedEdge(null);
-                    setEdgePopupPos(null);
-                    setSelectedNode(null);
-                    setPopupPos(null);
-                    setNodeToEdit(node);
-                    setSidePanelVisibility(true);
-                    setEditorMode(true);
-                }}
-                onDeleteNodeRequested={handleNodeDelete}
-                onDeleteEdgeRequested={handleEdgeDelete}
-            />
+            >
+                {compareMode && !editorMode && (
+                    <div
+                        style={{
+                            flex: "1 1 0%",
+                            minWidth: 0,
+                            minHeight: 0,
+                            display: "flex",
+                            flexDirection: "column",
+                            margin: "12px 0 12px 12px",
+                            border: "2px solid #534c66",
+                            borderRadius: "6px",
+                            backgroundColor: "#1d1b20",
+                            overflow: "hidden",
+                        }}
+                    >
+                        <div
+                            style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                padding: "6px 10px",
+                                background: "#23212c",
+                                borderBottom: "1px solid #3f3b4d",
+                                fontSize: "12px",
+                                color: "#d3adf7",
+                            }}
+                        >
+                            <strong>Original Graph</strong>
+                            {initialSnapshot && (
+                                <span style={{ color: "#b5b3bd" }}>
+                                    Ops: {initialSnapshot.metrics.totalOps} | Loops:{" "}
+                                    {initialSnapshot.metrics.loopCount}
+                                </span>
+                            )}
+                        </div>
+                        <CytoscapeGraph
+                            style={{
+                                flex: "1 1 0%",
+                                minWidth: 0,
+                                minHeight: 0,
+                                position: "relative",
+                                isolation: "isolate",
+                                backgroundColor: "#1d1b20",
+                            }}
+                            cytoscapeData={initialSnapshot?.graph ?? null}
+                            layout={cytoscapeLayout}
+                            stylesheet={cytoscapeStylesheet}
+                            nodeColor={nodeColor}
+                            editorMode={false}
+                            onNodeSelected={(node: any, pos: { x: number; y: number }) => {
+                                setSelectedEdge(null);
+                                setEdgePopupPos(null);
+                                setSelectedNode(node);
+                                setPopupPos(pos);
+                            }}
+                        />
+                    </div>
+                )}
+
+                <div
+                    style={{
+                        flex: "1 1 0%",
+                        minWidth: 0,
+                        minHeight: 0,
+                        position: "relative",
+                        display: "flex",
+                        flexDirection: "column",
+                        margin: compareMode && !editorMode ? "12px 12px 12px 0" : "12px",
+                        border: "2px solid rgb(74, 70, 82)",
+                        borderRadius: "6px",
+                        backgroundColor: "#1d1b20",
+                        overflow: "hidden",
+                    }}
+                >
+                    {compareMode && !editorMode && sessionState && (
+                        <div
+                            style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                padding: "6px 10px",
+                                background: "#1d2a2e",
+                                borderBottom: "1px solid #345058",
+                                fontSize: "12px",
+                                color: "#87e8de",
+                            }}
+                        >
+                            <strong>Current Graph</strong>
+                            <span style={{ color: "#e5e5e7" }}>
+                                Ops: {sessionState.metrics.totalOps}
+                                {initialSnapshot &&
+                                    ` (${sessionState.metrics.totalOps - initialSnapshot.metrics.totalOps >= 0 ? "+" : ""}${sessionState.metrics.totalOps - initialSnapshot.metrics.totalOps})`}{" "}
+                                | Loops: {sessionState.metrics.loopCount}
+                                {initialSnapshot &&
+                                    ` (${sessionState.metrics.loopCount - initialSnapshot.metrics.loopCount >= 0 ? "+" : ""}${sessionState.metrics.loopCount - initialSnapshot.metrics.loopCount})`}
+                            </span>
+                        </div>
+                    )}
+
+                    <div
+                        style={{
+                            flex: "1 1 0%",
+                            minWidth: 0,
+                            minHeight: 0,
+                            position: "relative",
+                            display: "flex",
+                        }}
+                    >
+                        <CytoscapeGraph
+                            style={{
+                                flex: "1 1 0%",
+                                minWidth: 0,
+                                minHeight: 0,
+                                position: "relative",
+                                isolation: "isolate",
+                                backgroundColor: "#1d1b20",
+                            }}
+                            cytoscapeData={cytoscapeData}
+                            layout={cytoscapeLayout}
+                            stylesheet={cytoscapeStylesheet}
+                            nodeColor={nodeColor}
+                            selectedNodeId={selectedNode?.id ?? null}
+                            highlightedNodeIds={highlightedNodeIds}
+                            errorNodeIds={editorMode ? errorNodeIds : []}
+                            focusRequest={focusRequest}
+                            canvasActionsRef={canvasActionsRef}
+                            editorMode={editorMode}
+                            onNodeSelected={(node: any, pos: { x: number; y: number }) => {
+                                setSelectedEdge(null);
+                                setEdgePopupPos(null);
+                                setSelectedNode(node);
+                                setPopupPos(pos);
+                            }}
+                            onEdgeSelected={(edge: any, pos: { x: number; y: number }) => {
+                                setSelectedEdge(edge);
+                                setEdgePopupPos(pos);
+                                setSelectedNode(null);
+                                setPopupPos(null);
+                            }}
+                            onAddNodeRequested={(pos) => {
+                                setNewNodePos(pos);
+                                setNodeToEdit(null);
+                                setSidePanelVisibility(true);
+                                setEditorMode(true);
+                            }}
+                            onEditNodeRequested={(node: any) => {
+                                setSelectedEdge(null);
+                                setEdgePopupPos(null);
+                                setSelectedNode(null);
+                                setPopupPos(null);
+                                setNodeToEdit(node);
+                                setSidePanelVisibility(true);
+                                setEditorMode(true);
+                            }}
+                            onDeleteNodeRequested={handleNodeDelete}
+                            onDeleteEdgeRequested={handleEdgeDelete}
+                        />
+
+                        {!editorMode && (
+                            <CanvasOverlay
+                                cytoscapeData={cytoscapeData}
+                                metrics={sessionState?.metrics}
+                                highlightedNodeIds={highlightedNodeIds}
+                                onClearHighlight={() => setHighlightedNodeIds([])}
+                                onFocusNode={handleFocusNode}
+                                onHighlightNodes={handleHighlightNodes}
+                                onFit={() => canvasActionsRef.current?.fit()}
+                                onZoomIn={() => canvasActionsRef.current?.zoomIn()}
+                                onZoomOut={() => canvasActionsRef.current?.zoomOut()}
+                                onExpandAll={() => canvasActionsRef.current?.expandAll()}
+                                onCollapseAll={() => canvasActionsRef.current?.collapseAll()}
+                            />
+                        )}
+
+                        {editorMode && validationReport && (
+                            <div
+                                style={{
+                                    position: "absolute",
+                                    top: "14px",
+                                    left: "14px",
+                                    zIndex: 1200,
+                                    maxWidth: "420px",
+                                    maxHeight: "240px",
+                                    overflowY: "auto",
+                                    background: validationReport.valid
+                                        ? "rgba(22, 43, 23, 0.96)"
+                                        : "rgba(48, 22, 26, 0.96)",
+                                    border: `1px solid ${validationReport.valid ? "#52c41a" : "#ff4d4f"}`,
+                                    borderRadius: "8px",
+                                    padding: "10px 12px",
+                                    fontSize: "12px",
+                                    color: validationReport.valid ? "#b7eb8f" : "#ffccc7",
+                                    boxShadow: "0 6px 20px rgba(0,0,0,0.45)",
+                                }}
+                            >
+                                <div
+                                    style={{
+                                        display: "flex",
+                                        justifyContent: "space-between",
+                                        alignItems: "center",
+                                        gap: "12px",
+                                        marginBottom: validationReport.issues.length > 0 ? "6px" : 0,
+                                    }}
+                                >
+                                    <strong>
+                                        {validationReport.valid
+                                            ? "✓ Graph Validation Passed"
+                                            : `✕ Validation Failed (${validationReport.issues.length} issue${validationReport.issues.length === 1 ? "" : "s"})`}
+                                    </strong>
+                                    <button
+                                        onClick={() => setValidationReport(null)}
+                                        style={{
+                                            background: "transparent",
+                                            border: "none",
+                                            color: "#fff",
+                                            padding: "0 4px",
+                                            fontSize: "14px",
+                                        }}
+                                        title="Dismiss validation banner"
+                                    >
+                                        ×
+                                    </button>
+                                </div>
+                                {validationReport.issues.length > 0 && (
+                                    <ul
+                                        style={{
+                                            margin: 0,
+                                            paddingLeft: "16px",
+                                            display: "flex",
+                                            flexDirection: "column",
+                                            gap: "4px",
+                                        }}
+                                    >
+                                        {validationReport.issues.map((issue, idx) => (
+                                            <li key={idx} style={{ fontSize: "11px" }}>
+                                                <span>{issue.message}</span>
+                                                {issue.nodeId && (
+                                                    <button
+                                                        onClick={() => handleFocusNode(issue.nodeId!)}
+                                                        style={{
+                                                            marginLeft: "6px",
+                                                            fontSize: "10px",
+                                                            padding: "1px 6px",
+                                                            background: "#4a1c22",
+                                                            color: "#ffccc7",
+                                                            border: "1px solid #ff7875",
+                                                            borderRadius: "4px",
+                                                        }}
+                                                    >
+                                                        Focus
+                                                    </button>
+                                                )}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            </div>
         </main>
     );
 }

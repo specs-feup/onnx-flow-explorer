@@ -262,10 +262,37 @@ describe("ExplorerServer REST API", () => {
             (await fetch(`${base}/api/sessions/${sid}/undo-step/0`, { method: "POST" })).status,
         ).toBe(200);
 
-        // Compile: valid roundtrip & invalid payloads
+        // Compile: valid roundtrip & invalid payloads + /initial & /validate endpoints
+        const initialResp = await fetch(`${base}/api/sessions/${sid}/initial`);
+        expect(initialResp.status).toBe(200);
+        const initialJson = (await initialResp.json()) as {
+            success: boolean;
+            metrics: { totalOps: number };
+        };
+        expect(initialJson.success).toBe(true);
+        expect(initialJson.metrics.totalOps).toBeGreaterThan(0);
+
         const graphState = (await (await fetch(`${base}/api/sessions/${sid}/graph`)).json()) as {
             graph: unknown;
         };
+        const valOk = (await (
+            await fetch(`${base}/api/sessions/${sid}/validate`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ graph: graphState.graph }),
+            })
+        ).json()) as { success: boolean; valid: boolean; issues: unknown[] };
+        expect(valOk.success).toBe(true);
+        expect(valOk.valid).toBe(true);
+        expect(valOk.issues).toEqual([]);
+
+        const valBadPayload = await fetch(`${base}/api/sessions/${sid}/validate`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ graph: { elements: {} } }),
+        });
+        expect(valBadPayload.status).toBe(400);
+
         const compileOk = await fetch(`${base}/api/sessions/${sid}/compile`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },

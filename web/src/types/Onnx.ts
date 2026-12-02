@@ -216,13 +216,55 @@ export interface ExplorerConfig {
     };
 }
 
-export interface ExplorerGraphState {
-    success?: boolean;
-    name?: string;
-    sessionId?: string;
+export interface GraphInputSpec {
+    id: string;
+    literalType: DataType;
+    shape: Array<number | string | undefined>;
+    isDynamic: boolean;
+}
+
+export interface OutputVerificationEntry {
+    name: string;
+    originalName: string;
+    shapeMatch: boolean;
+    originalShape: number[];
+    currentShape: number[];
+    maxAbsDiff: number;
+    passed: boolean;
+}
+
+export interface VerificationReport {
+    passed: boolean;
+    durationMs: number;
+    atol: number;
+    rtol: number;
+    inputShapes: Record<string, number[]>;
+    outputs: OutputVerificationEntry[];
+    error?: string;
+}
+
+export interface ExplorerSnapshot {
     graph: CytoscapeData;
     metrics: GraphMetrics;
     loopSummary: LoopGranularitySummary;
+}
+
+export interface ValidationIssue {
+    severity: "error" | "warning";
+    nodeId?: string;
+    message: string;
+}
+
+export interface ValidationReport {
+    valid: boolean;
+    issues: ValidationIssue[];
+}
+
+export interface ExplorerGraphState extends ExplorerSnapshot {
+    success?: boolean;
+    name?: string;
+    sessionId?: string;
+    inputSpecs?: GraphInputSpec[];
     config: ExplorerConfig;
     historyCount: number;
     canUndo: boolean;

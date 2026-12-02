@@ -11,9 +11,12 @@ import type {
     ExplorerHistoryStepSummary,
     ExplorerPassRunResult,
     ExplorerPipelineRunResult,
+    ExplorerSnapshot,
     NodeLineageResponse,
     SampleWorkloadInfo,
     SchemaCatalog,
+    ValidationReport,
+    VerificationReport,
 } from "@/types/Onnx.ts";
 
 export interface StartSessionResponse extends ExplorerGraphState {
@@ -274,6 +277,25 @@ export async function fetchSessionState(sessionId: string): Promise<ExplorerGrap
     return parseJsonOrThrow<ExplorerGraphState>(response, "Failed to fetch session state");
 }
 
+/** Fetches the initial (pre-transformation) snapshot for side-by-side Before/After comparison. */
+export async function fetchInitialSnapshot(sessionId: string): Promise<ExplorerSnapshot> {
+    const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/initial`);
+    return parseJsonOrThrow<ExplorerSnapshot>(response, "Failed to fetch initial snapshot");
+}
+
+/** Runs non-destructive validation on an edited Cytoscape graph and returns structured issues. */
+export async function validateEditedGraph(
+    sessionId: string,
+    graphData: any,
+): Promise<ValidationReport> {
+    const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/validate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ graph: graphData }),
+    });
+    return parseJsonOrThrow<ValidationReport>(response, "Failed to validate edited graph");
+}
+
 /** Compiles a modified Cytoscape graph back into a validated ONNX-Flow IR graph. */
 export async function compileOnnxModel(
     sessionId: string,
@@ -391,6 +413,23 @@ export async function resetSession(sessionId: string): Promise<ExplorerGraphStat
         method: "POST",
     });
     return parseJsonOrThrow<ExplorerGraphState>(response, "Failed to reset session");
+}
+
+/** Verifies numerical equivalence between original and current graphs using ONNX Runtime. */
+export async function verifySessionEquivalence(
+    sessionId: string,
+    options?: { atol?: number; rtol?: number; seed?: number },
+): Promise<VerificationReport> {
+    const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(options ?? {}),
+    });
+    const data = await parseJsonOrThrow<{ success: boolean; report: VerificationReport }>(
+        response,
+        "Failed to verify model equivalence",
+    );
+    return data.report;
 }
 
 export interface ActiveSessionInfo {

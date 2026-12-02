@@ -22,13 +22,21 @@ interface ColorPickerProps {
  */
 export default function ColorPicker({ value, onChange }: ColorPickerProps) {
     return (
-        <button className="button-group">Node Color
+        <button className="button-group">
+            Node Color
             <input
+                name="nodeColor"
                 type="color"
-                value={value || '#533b6e'}
+                value={value || "#533b6e"}
                 onChange={(node) => onChange?.(node.target.value)}
-                style={{ width: '24px', height: '24px', padding: "0px", border: 'none', background: 'transparent' }}
+                style={{
+                    width: "24px",
+                    height: "24px",
+                    padding: "0px",
+                    border: "none",
+                    background: "transparent",
+                }}
             />
         </button>
     );
-}
+}

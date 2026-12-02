@@ -20,21 +20,25 @@ import {
     updateSessionConfig,
     type TransformationOpportunity,
 } from "@/api/api.ts";
-import type {
-    ExplorerConfig,
-    ExplorerGraphState,
-    ExplorerHistoryStepSummary,
-    ExplorerPipelineRunResult,
+import {
+    formatDataType,
+    type ExplorerConfig,
+    type ExplorerGraphState,
+    type ExplorerHistoryStepSummary,
+    type ExplorerPipelineRunResult,
+    type GraphInputSpec,
 } from "@/types/Onnx.ts";
 
 interface TransformationOpsProps {
     style?: CSSProperties;
     config: ExplorerConfig | null;
+    inputSpecs?: GraphInputSpec[];
     transformationOps: {
         ops: TransformationOpportunity[];
         setOps: (ops: TransformationOpportunity[]) => void;
     };
     onStateUpdated: (state: ExplorerGraphState) => void;
+    onHighlightNodes?: (nodeIds: string[]) => void;
     historyCount: number;
 }
 
@@ -91,8 +95,10 @@ const inputStyle: CSSProperties = {
 
 export default function TransformationOps({
     config,
+    inputSpecs = [],
     transformationOps,
     onStateUpdated,
+    onHighlightNodes,
     historyCount,
 }: TransformationOpsProps) {
     const { sessionId } = useParams();
@@ -121,6 +127,7 @@ export default function TransformationOps({
     const [matrixTileText, setMatrixTileText] = useState<string>(
         config?.matrixTile ? config.matrixTile.join(",") : "",
     );
+    const [inputShapeTexts, setInputShapeTexts] = useState<Record<string, string>>({});
     const [selectedPass, setSelectedPass] = useState<string>("Canonicalization");
     const [pipelineReport, setPipelineReport] = useState<ExplorerPipelineRunResult | null>(
         null,
@@ -131,6 +138,13 @@ export default function TransformationOps({
         if (config) {
             setLocalConfig(config);
             setMatrixTileText(config.matrixTile ? config.matrixTile.join(",") : "");
+            if (config.specializeShapes?.inputShapes) {
+                const nextTexts: Record<string, string> = {};
+                for (const [k, dims] of Object.entries(config.specializeShapes.inputShapes)) {
+                    nextTexts[k] = dims.join(",");
+                }
+                setInputShapeTexts(nextTexts);
+            }
         }
     }, [config]);
 
@@ -172,10 +186,36 @@ export default function TransformationOps({
         return undefined;
     };
 
-    const buildEffectiveConfig = (): ExplorerConfig => ({
-        ...localConfig,
-        matrixTile: parseMatrixTile(matrixTileText),
-    });
+    const parseInputShapes = (): Record<string, number[]> | undefined => {
+        const parsed: Record<string, number[]> = {};
+        for (const [id, text] of Object.entries(inputShapeTexts)) {
+            const trimmed = text.trim();
+            if (!trimmed) continue;
+            const dims = trimmed.split(",").map((p) => Number(p.trim()));
+            if (dims.length > 0 && dims.every((n) => Number.isInteger(n) && n > 0)) {
+                parsed[id] = dims;
+            }
+        }
+        return Object.keys(parsed).length > 0 ? parsed : undefined;
+    };
+
+    const buildEffectiveConfig = (): ExplorerConfig => {
+        const inputShapes = parseInputShapes();
+        const defaultDim = localConfig.specializeShapes?.defaultDim;
+        const specializeShapes =
+            inputShapes !== undefined || defaultDim !== undefined
+                ? {
+                      ...(inputShapes !== undefined ? { inputShapes } : {}),
+                      ...(defaultDim !== undefined ? { defaultDim } : {}),
+                  }
+                : undefined;
+
+        return {
+            ...localConfig,
+            matrixTile: parseMatrixTile(matrixTileText),
+            specializeShapes,
+        };
+    };
 
     const handleSyncConfig = async (nextCfg: ExplorerConfig) => {
         setLocalConfig(nextCfg);
@@ -330,6 +370,7 @@ export default function TransformationOps({
                         <label>
                             Target Profile
                             <select
+                                name="targetProfile"
                                 style={inputStyle}
                                 value={localConfig.targetProfile ?? "vector-dsp"}
                                 onChange={(e) => {
@@ -367,6 +408,7 @@ export default function TransformationOps({
                             <label>
                                 Layout
                                 <select
+                                    name="preferredLayout"
                                     style={inputStyle}
                                     value={localConfig.preferredLayout ?? ""}
                                     onChange={(e) => {
@@ -407,6 +449,7 @@ export default function TransformationOps({
                             <label>
                                 Matrix Tile (M,N,K)
                                 <input
+                                    name="matrixTile"
                                     style={inputStyle}
                                     placeholder="e.g. 4,4,4"
                                     value={matrixTileText}
@@ -417,6 +460,7 @@ export default function TransformationOps({
                             <label>
                                 Vector Width (V)
                                 <input
+                                    name="vectorWidth"
                                     style={inputStyle}
                                     type="number"
                                     min={1}
@@ -432,19 +476,24 @@ export default function TransformationOps({
 
                         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
                             <label>
-                                Specialize Dim
+                                Default Dim
                                 <input
+                                    name="defaultDim"
                                     style={inputStyle}
                                     type="number"
                                     min={1}
-                                    placeholder="defaultDim"
+                                    placeholder="fallback dim"
                                     value={localConfig.specializeShapes?.defaultDim ?? ""}
                                     onChange={(e) => {
                                         const v = e.target.value ? Number(e.target.value) : undefined;
                                         setLocalConfig((prev) => ({
                                             ...prev,
                                             specializeShapes:
-                                                v !== undefined ? { defaultDim: v } : undefined,
+                                                v !== undefined
+                                                    ? { ...prev.specializeShapes, defaultDim: v }
+                                                    : prev.specializeShapes?.inputShapes
+                                                      ? { inputShapes: prev.specializeShapes.inputShapes }
+                                                      : undefined,
                                         }));
                                     }}
                                 />
@@ -453,6 +502,7 @@ export default function TransformationOps({
                             <label>
                                 Tile Size (LoopTiling)
                                 <input
+                                    name="tileSize"
                                     style={inputStyle}
                                     type="number"
                                     min={1}
@@ -466,9 +516,85 @@ export default function TransformationOps({
                             </label>
                         </div>
 
+                        {inputSpecs.length > 0 && (
+                            <details open={inputSpecs.some((s) => s.isDynamic)}>
+                                <summary
+                                    style={{
+                                        cursor: "pointer",
+                                        fontWeight: 600,
+                                        color: inputSpecs.some((s) => s.isDynamic)
+                                            ? "#ffd666"
+                                            : "#b5b3bd",
+                                    }}
+                                >
+                                    Input Shapes ({inputSpecs.length}
+                                    {inputSpecs.some((s) => s.isDynamic) ? " · dynamic" : ""})
+                                </summary>
+                                <div
+                                    style={{
+                                        display: "flex",
+                                        flexDirection: "column",
+                                        gap: "6px",
+                                        marginTop: "6px",
+                                    }}
+                                >
+                                    {inputSpecs.map((spec) => {
+                                        const shapeLabel = spec.shape
+                                            .map((d) =>
+                                                d === undefined || d === null || (typeof d === "number" && d < 0)
+                                                    ? "?"
+                                                    : String(d),
+                                            )
+                                            .join(", ");
+                                        return (
+                                            <label
+                                                key={spec.id}
+                                                style={{
+                                                    display: "flex",
+                                                    flexDirection: "column",
+                                                    gap: "2px",
+                                                    fontSize: "11px",
+                                                }}
+                                            >
+                                                <span
+                                                    style={{
+                                                        display: "flex",
+                                                        justifyContent: "space-between",
+                                                        gap: "6px",
+                                                    }}
+                                                >
+                                                    <code>{spec.id}</code>
+                                                    <span style={{ color: spec.isDynamic ? "#ffd666" : "#8f8d99" }}>
+                                                        {formatDataType(spec.literalType)} [{shapeLabel}]
+                                                    </span>
+                                                </span>
+                                                <input
+                                                    name={`inputShape_${spec.id}`}
+                                                    style={inputStyle}
+                                                    placeholder={
+                                                        spec.isDynamic
+                                                            ? `e.g. ${spec.shape.map((d) => (typeof d === "number" && d > 0 ? d : 1)).join(",")}`
+                                                            : shapeLabel
+                                                    }
+                                                    value={inputShapeTexts[spec.id] ?? ""}
+                                                    onChange={(e) =>
+                                                        setInputShapeTexts((prev) => ({
+                                                            ...prev,
+                                                            [spec.id]: e.target.value,
+                                                        }))
+                                                    }
+                                                />
+                                            </label>
+                                        );
+                                    })}
+                                </div>
+                            </details>
+                        )}
+
                         <label>
                             Schedule Preset
                             <select
+                                name="schedulePreset"
                                 style={inputStyle}
                                 value={localConfig.schedulePreset ?? "none"}
                                 onChange={(e) =>
@@ -510,6 +636,7 @@ export default function TransformationOps({
                                     style={{ display: "flex", alignItems: "center", gap: "5px" }}
                                 >
                                     <input
+                                        name={`opt_${key}`}
                                         type="checkbox"
                                         checked={Boolean(localConfig[key])}
                                         onChange={(e) =>
@@ -576,6 +703,7 @@ export default function TransformationOps({
                         <strong style={{ color: "#d3adf7" }}>Run Single Pass</strong>
                         <div style={{ display: "flex", gap: "6px" }}>
                             <select
+                                name="singlePass"
                                 style={inputStyle}
                                 value={selectedPass}
                                 onChange={(e) => setSelectedPass(e.target.value)}
@@ -742,6 +870,25 @@ export default function TransformationOps({
                                     <span style={{ fontSize: "11px", color: "#9f9da7" }}>
                                         {step.actionsCount} actions
                                     </span>
+                                    {onHighlightNodes &&
+                                        step.sourceNodeIds &&
+                                        step.sourceNodeIds.length > 0 && (
+                                            <button
+                                                onClick={() => onHighlightNodes(step.sourceNodeIds!)}
+                                                title={`Highlight ${step.sourceNodeIds.join(", ")}`}
+                                                style={{
+                                                    fontSize: "11px",
+                                                    padding: "2px 6px",
+                                                    background: "#1c3347",
+                                                    color: "#91d5ff",
+                                                    border: "1px solid #3c6e91",
+                                                    borderRadius: "4px",
+                                                    cursor: "pointer",
+                                                }}
+                                            >
+                                                Locate
+                                            </button>
+                                        )}
                                     <button
                                         disabled={busy || !step.canUndoStep}
                                         title={

@@ -227,6 +227,136 @@ function buildGraphFromScope(
     return graph;
 }
 
+export interface ValidationIssue {
+    readonly severity: "error" | "warning";
+    readonly nodeId?: string;
+    readonly message: string;
+}
+
+export interface ValidationReport {
+    readonly valid: boolean;
+    readonly issues: readonly ValidationIssue[];
+}
+
+/**
+ * Runs non-throwing pre-flight and compiler validation over an edited Unified Cytoscape JSON
+ * graph, returning structured per-node issues for Editor Mode highlighting.
+ */
+export function validateCytoscapeGraph(cyJson: UnifiedExplorerJson): ValidationReport {
+    const issues: ValidationIssue[] = [];
+    const nodes = cyJson.elements.nodes;
+    const edges = cyJson.elements.edges;
+
+    const seenIds = new Set<string>();
+    const valueNodeIds = new Set<string>();
+    const allNodeIds = new Set<string>();
+
+    const collectScope = (scopeNodes: readonly UnifiedNode[]): void => {
+        for (const n of scopeNodes) {
+            const id = n.data.id;
+            if (typeof id !== "string" || id.length === 0) {
+                issues.push({
+                    severity: "error",
+                    message: "A graph node is missing a required non-empty 'id'.",
+                });
+                continue;
+            }
+            if (seenIds.has(id)) {
+                issues.push({
+                    severity: "error",
+                    nodeId: id,
+                    message: `Duplicate node ID '${id}'.`,
+                });
+            }
+            seenIds.add(id);
+            allNodeIds.add(id);
+
+            const onnx = n.data.onnxData;
+            if (onnx === undefined) continue;
+            if (onnx.kind === "OperationNode") {
+                if (onnx.opType.length === 0) {
+                    issues.push({
+                        severity: "error",
+                        nodeId: id,
+                        message: `OperationNode '${id}' is missing required 'opType'.`,
+                    });
+                }
+                for (const reg of onnx.regions) {
+                    collectScope(reg.elements.nodes);
+                }
+            } else {
+                valueNodeIds.add(id);
+            }
+        }
+    };
+    collectScope(nodes);
+
+    // Check operation input references
+    for (const n of nodes) {
+        const onnx = n.data.onnxData;
+        if (onnx?.kind !== "OperationNode") continue;
+        for (const inp of onnx.inputs) {
+            if (inp === "") continue;
+            if (!valueNodeIds.has(inp)) {
+                issues.push({
+                    severity: "error",
+                    nodeId: n.data.id,
+                    message: `OperationNode '${n.data.id}' (${onnx.opType}) references missing or non-value input '${inp}'.`,
+                });
+            }
+        }
+    }
+
+    // Check dangling non-cross-graph edges
+    for (const e of edges) {
+        if (e.data.isCrossGraph) continue;
+        if (!allNodeIds.has(e.data.source) || !allNodeIds.has(e.data.target)) {
+            issues.push({
+                severity: "warning",
+                ...(allNodeIds.has(e.data.source)
+                    ? { nodeId: e.data.source }
+                    : allNodeIds.has(e.data.target)
+                      ? { nodeId: e.data.target }
+                      : {}),
+                message: `Edge '${e.data.id}' references missing endpoint (${e.data.source} -> ${e.data.target}).`,
+            });
+        }
+    }
+
+    if (issues.some((i) => i.severity === "error")) {
+        return { valid: false, issues };
+    }
+
+    // Full IR build + shape inference + graph validation
+    try {
+        createGraphFromCytoscape(cyJson);
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        // Best-effort match of a node ID mentioned inside single quotes in the error message
+        let matchedNodeId: string | undefined;
+        const quoteMatches = message.match(/'([^']+)'/g);
+        if (quoteMatches !== null) {
+            for (const q of quoteMatches) {
+                const candidate = q.slice(1, -1);
+                if (allNodeIds.has(candidate)) {
+                    matchedNodeId = candidate;
+                    break;
+                }
+            }
+        }
+        issues.push({
+            severity: "error",
+            ...(matchedNodeId !== undefined ? { nodeId: matchedNodeId } : {}),
+            message,
+        });
+    }
+
+    return {
+        valid: !issues.some((i) => i.severity === "error"),
+        issues,
+    };
+}
+
 /**
  * Reconstructs a validated `OnnxGraph` from an edited Unified Cytoscape JSON payload,
  * including `RegionArgumentNode` captures and nested `Loop`/`If`/`Scan` subgraphs,

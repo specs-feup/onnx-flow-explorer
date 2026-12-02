@@ -4,6 +4,7 @@ import {
     collectLoopGranularitySummary,
     createGraphFromCytoscape,
     generateUnifiedExplorerJson,
+    validateCytoscapeGraph,
     type UnifiedExplorerJson,
 } from "../../src/index.js";
 
@@ -282,5 +283,72 @@ describe("CytoscapeLoader & ExplorerSerializer", () => {
             nhwcTensors: 0,
             tileKernels: 0,
         });
+    });
+
+    it("returns structured per-node diagnostics from validateCytoscapeGraph()", () => {
+        const badGraph: UnifiedExplorerJson = {
+            elements: {
+                nodes: [
+                    {
+                        data: {
+                            id: "dup",
+                            onnxData: {
+                                kind: "TensorNode",
+                                id: "dup",
+                                tensorType: "input",
+                                literalType: DataType.FLOAT,
+                                shape: [4],
+                                metadata: {},
+                            },
+                        },
+                    },
+                    {
+                        data: {
+                            id: "dup",
+                            onnxData: {
+                                kind: "TensorNode",
+                                id: "dup",
+                                tensorType: "input",
+                                literalType: DataType.FLOAT,
+                                shape: [4],
+                                metadata: {},
+                            },
+                        },
+                    },
+                    {
+                        data: {
+                            id: "bad_op",
+                            onnxData: {
+                                kind: "OperationNode",
+                                id: "bad_op",
+                                opType: "Relu",
+                                attributes: {},
+                                inputs: ["missing_tensor"],
+                                regions: [],
+                                metadata: {},
+                            },
+                        },
+                    },
+                ],
+                edges: [
+                    {
+                        data: {
+                            id: "dangling_e",
+                            source: "bad_op",
+                            target: "ghost_node",
+                            isCrossGraph: false,
+                        },
+                    },
+                ],
+            },
+        };
+
+        const report = validateCytoscapeGraph(badGraph);
+        expect(report.valid).toBe(false);
+        expect(report.issues.some((i) => i.nodeId === "dup" && i.severity === "error")).toBe(true);
+        expect(report.issues.some((i) => i.nodeId === "bad_op" && i.severity === "error")).toBe(
+            true,
+        );
+        expect(report.issues.some((i) => i.severity === "warning")).toBe(true);
     });
 });

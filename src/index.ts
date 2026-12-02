@@ -7,7 +7,12 @@ export {
     type UnifiedNode,
     type UnifiedNodeData,
 } from "./server/ExplorerSerializer.js";
-export { createGraphFromCytoscape } from "./server/CytoscapeLoader.js";
+export {
+    createGraphFromCytoscape,
+    validateCytoscapeGraph,
+    type ValidationIssue,
+    type ValidationReport,
+} from "./server/CytoscapeLoader.js";
 export {
     EXPLORER_PASS_NAMES,
     ExplorerSession,
@@ -21,6 +26,7 @@ export {
     type ExplorerPassName,
     type ExplorerPassRunResult,
     type ExplorerPipelineRunResult,
+    type ExplorerSnapshot,
 } from "./server/ExplorerSession.js";
 export {
     createExplorerApp,
@@ -28,6 +34,14 @@ export {
     type ExplorerAppHandle,
     type ExplorerServerOptions,
 } from "./server/ExplorerServer.js";
+export {
+    collectGraphInputSpecs,
+    verifyGraphEquivalence,
+    type GraphInputSpec,
+    type OutputVerificationEntry,
+    type VerificationReport,
+    type VerifyEquivalenceOptions,
+} from "./server/ModelVerifier.js";
 export {
     SAMPLE_WORKLOADS,
     findSampleWorkload,

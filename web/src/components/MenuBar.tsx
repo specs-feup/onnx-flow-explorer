@@ -6,17 +6,23 @@
  * and Visualizer / Editor mode switching.
  */
 
-import { useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import Dropdown from "@/components/visualizer/LayoutSelector";
 import ColorPicker from "@/components/visualizer/ColorPicker.tsx";
 import ThemeSelector from "@/components/visualizer/ThemeSelector.tsx";
-import { redoTransformation, resetSession, undoTransformation } from "@/api/api.ts";
+import {
+    redoTransformation,
+    resetSession,
+    undoTransformation,
+    verifySessionEquivalence,
+} from "@/api/api.ts";
 import type {
     ExplorerGraphState,
     GraphMetrics,
     LoopGranularitySummary,
+    VerificationReport,
 } from "@/types/Onnx.ts";
 
 interface MenuBarProps {
@@ -38,7 +44,12 @@ interface MenuBarProps {
         isActive: boolean;
         setMode: (activate: boolean) => void;
     };
+    compareMode?: {
+        isActive: boolean;
+        setMode: (activate: boolean) => void;
+    };
     onCompileOnnxModel?: () => void;
+    onValidateGraph?: () => void;
 }
 
 const pillStyle: CSSProperties = {
@@ -57,6 +68,34 @@ const pillStyle: CSSProperties = {
 export default function MenuBar(props: MenuBarProps) {
     const { sessionId } = useParams();
     const [busy, setBusy] = useState(false);
+    const [verifying, setVerifying] = useState(false);
+    const [verifyReport, setVerifyReport] = useState<VerificationReport | null>(null);
+
+    // Clear stale verification status whenever the graph changes
+    useEffect(() => {
+        setVerifyReport(null);
+    }, [props.historyCount, props.metrics?.totalOps, sessionId]);
+
+    const handleVerify = async () => {
+        if (!sessionId || verifying) return;
+        setVerifying(true);
+        try {
+            const report = await verifySessionEquivalence(sessionId);
+            setVerifyReport(report);
+        } catch (err) {
+            setVerifyReport({
+                passed: false,
+                durationMs: 0,
+                atol: 1e-4,
+                rtol: 1e-3,
+                inputShapes: {},
+                outputs: [],
+                error: err instanceof Error ? err.message : String(err),
+            });
+        } finally {
+            setVerifying(false);
+        }
+    };
 
     const handleUndo = async () => {
         if (!sessionId || !props.canUndo || busy) return;
@@ -164,6 +203,33 @@ export default function MenuBar(props: MenuBarProps) {
                             </span>
                         )}
                         <span style={pillStyle}>Steps: {props.historyCount}</span>
+                        {verifyReport && (
+                            <span
+                                title={
+                                    verifyReport.error
+                                        ? verifyReport.error
+                                        : verifyReport.outputs
+                                              .map(
+                                                  (o) =>
+                                                      `${o.name}: [${o.currentShape.join("×")}] maxDiff=${o.maxAbsDiff.toExponential(2)}`,
+                                              )
+                                              .join(" | ")
+                                }
+                                style={{
+                                    ...pillStyle,
+                                    borderColor: verifyReport.passed ? "#52c41a" : "#ff4d4f",
+                                    backgroundColor: verifyReport.passed ? "#162b17" : "#32191c",
+                                    color: verifyReport.passed ? "#b7eb8f" : "#ff9c9e",
+                                }}
+                            >
+                                {verifyReport.passed
+                                    ? `ORT PASS (maxDiff=${Math.max(
+                                          0,
+                                          ...verifyReport.outputs.map((o) => o.maxAbsDiff),
+                                      ).toExponential(1)}, ${verifyReport.durationMs.toFixed(0)}ms)`
+                                    : `ORT FAIL${verifyReport.error ? `: ${verifyReport.error.slice(0, 48)}` : ""}`}
+                            </span>
+                        )}
                     </div>
                 )}
             </div>
@@ -199,6 +265,14 @@ export default function MenuBar(props: MenuBarProps) {
                         >
                             &#9776; Node Editor
                         </button>
+                        {props.onValidateGraph && (
+                            <button
+                                onClick={props.onValidateGraph}
+                                style={{ borderColor: "#40a9ff", backgroundColor: "#1a2b3b" }}
+                            >
+                                ✓ Validate
+                            </button>
+                        )}
                         <button onClick={props.onCompileOnnxModel}>
                             Compile ONNX Model
                         </button>
@@ -220,6 +294,33 @@ export default function MenuBar(props: MenuBarProps) {
                         >
                             ↺ Reset
                         </button>
+                        <button
+                            disabled={verifying || busy}
+                            onClick={() => void handleVerify()}
+                            title="Run original vs current model in ONNX Runtime (WASM) to verify numerical equivalence"
+                            style={{
+                                borderColor: "#52c41a",
+                                backgroundColor: "#1d2e20",
+                            }}
+                        >
+                            {verifying ? "Verifying..." : "✓ Verify (ORT)"}
+                        </button>
+                        {props.compareMode && (
+                            <button
+                                onClick={() =>
+                                    props.compareMode!.setMode(!props.compareMode!.isActive)
+                                }
+                                title="Toggle side-by-side Original vs Current graph comparison"
+                                style={{
+                                    borderColor: props.compareMode.isActive ? "#b37feb" : undefined,
+                                    backgroundColor: props.compareMode.isActive
+                                        ? "#432c61"
+                                        : undefined,
+                                }}
+                            >
+                                {props.compareMode.isActive ? "⇄ Exit Compare" : "⇄ Compare"}
+                            </button>
+                        )}
                         <a href={`/api/sessions/${encodedId}/export/onnx`} download>
                             &#10515; .onnx
                         </a>

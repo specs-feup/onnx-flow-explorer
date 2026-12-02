@@ -54,6 +54,13 @@ import {
     type LoopGranularitySummary,
     type UnifiedExplorerJson,
 } from "./ExplorerSerializer.js";
+import {
+    collectGraphInputSpecs,
+    verifyGraphEquivalence,
+    type GraphInputSpec,
+    type VerificationReport,
+    type VerifyEquivalenceOptions,
+} from "./ModelVerifier.js";
 
 /** Custom matrix-tile + SIMD + NHWC NPU preset exposed in Explorer alongside built-in profiles. */
 export const MATRIX_NPU_EXPLORER_PROFILE: TargetProfile = {
@@ -146,10 +153,14 @@ export interface ExplorerConfig {
     specializeShapes?: ShapeSpecializationOptions | undefined;
 }
 
-export interface ExplorerGraphState {
+export interface ExplorerSnapshot {
     readonly graph: UnifiedExplorerJson;
     readonly metrics: GraphMetrics;
     readonly loopSummary: LoopGranularitySummary;
+}
+
+export interface ExplorerGraphState extends ExplorerSnapshot {
+    readonly inputSpecs: readonly GraphInputSpec[];
     readonly config: ExplorerConfig;
     readonly historyCount: number;
     readonly canUndo: boolean;
@@ -216,6 +227,7 @@ export class ExplorerSession {
     public config: ExplorerConfig;
     private redoDepth: number = 0;
     private initialOnnxJson: RawOnnxModel;
+    private cachedInitialSnapshot?: ExplorerSnapshot;
 
     public static async fromFile(
         filePath: string,
@@ -271,7 +283,22 @@ export class ExplorerSession {
         this.history = new HistoryManager(newGraph);
         this.redoDepth = 0;
         this.initialOnnxJson = convertFlowGraphToOnnxJson(newGraph);
+        delete this.cachedInitialSnapshot;
         return this.getState();
+    }
+
+    /** Returns the cached initial (pre-transformation) graph & metrics snapshot for side-by-side comparison. */
+    public getInitialSnapshot(): ExplorerSnapshot {
+        if (this.cachedInitialSnapshot === undefined) {
+            const orig = createGraph(this.initialOnnxJson);
+            inferShapes(orig);
+            this.cachedInitialSnapshot = {
+                graph: generateUnifiedExplorerJson(orig),
+                metrics: collectGraphMetrics(orig),
+                loopSummary: collectLoopGranularitySummary(orig),
+            };
+        }
+        return this.cachedInitialSnapshot;
     }
 
     public toDecompositionOptions(
@@ -320,11 +347,27 @@ export class ExplorerSession {
             graph: generateUnifiedExplorerJson(this.graph),
             metrics: collectGraphMetrics(this.graph),
             loopSummary: collectLoopGranularitySummary(this.graph),
+            inputSpecs: collectGraphInputSpecs(this.graph),
             config: this.config,
             historyCount,
             canUndo: historyCount > 0,
             canRedo: this.redoDepth > 0,
         };
+    }
+
+    /**
+     * Verifies numerical equivalence between the initial loaded model and the current
+     * transformed graph using ONNX Runtime (`onnxruntime-web` WASM).
+     */
+    public async verifyEquivalence(
+        options: Omit<VerifyEquivalenceOptions, "specializeShapes"> = {},
+    ): Promise<VerificationReport> {
+        const originalGraph = createGraph(this.initialOnnxJson);
+        inferShapes(originalGraph);
+        return verifyGraphEquivalence(originalGraph, this.graph, {
+            ...options,
+            specializeShapes: this.config.specializeShapes,
+        });
     }
 
     public getOpportunities(): TransformationOpportunity[] {

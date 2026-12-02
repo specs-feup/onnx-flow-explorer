@@ -6,19 +6,21 @@
 
 import type { CSSProperties } from "react";
 import type { TransformationOpportunity } from "@/api/api.ts";
-import type { ExplorerConfig, ExplorerGraphState } from "@/types/Onnx.ts";
+import type { ExplorerConfig, ExplorerGraphState, GraphInputSpec } from "@/types/Onnx.ts";
 import TransformationOps from "@/components/visualizer/TransformationOps.tsx";
 import NodeAdder from "@/components/editor/NodeAdder.tsx";
 
 interface SidePanelProps {
     style: CSSProperties;
     config: ExplorerConfig | null;
+    inputSpecs?: GraphInputSpec[];
     historyCount: number;
     transformationOps: {
         ops: TransformationOpportunity[];
         setOps: (transformationOps: TransformationOpportunity[]) => void;
     };
     onStateUpdated: (state: ExplorerGraphState) => void;
+    onHighlightNodes?: (nodeIds: string[]) => void;
     editorMode: {
         isActive: boolean;
         setMode: (activate: boolean) => void;
@@ -45,9 +47,11 @@ export default function SidePanel(props: SidePanelProps) {
             ) : (
                 <TransformationOps
                     config={props.config}
+                    inputSpecs={props.inputSpecs}
                     historyCount={props.historyCount}
                     transformationOps={props.transformationOps}
                     onStateUpdated={props.onStateUpdated}
+                    onHighlightNodes={props.onHighlightNodes}
                 />
             )}
         </aside>
