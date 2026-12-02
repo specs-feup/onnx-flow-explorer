@@ -12,7 +12,7 @@ import { Link, useParams } from "react-router-dom";
 import Dropdown from "@/components/visualizer/LayoutSelector";
 import ColorPicker from "@/components/visualizer/ColorPicker.tsx";
 import ThemeSelector from "@/components/visualizer/ThemeSelector.tsx";
-import { redoTransformation, undoTransformation } from "@/api/api.ts";
+import { redoTransformation, resetSession, undoTransformation } from "@/api/api.ts";
 import type {
     ExplorerGraphState,
     GraphMetrics,
@@ -84,6 +84,19 @@ export default function MenuBar(props: MenuBarProps) {
         }
     };
 
+    const handleReset = async () => {
+        if (!sessionId || busy) return;
+        setBusy(true);
+        try {
+            const nextState = await resetSession(sessionId);
+            props.onStateUpdated(nextState);
+        } catch (err) {
+            console.error("Reset failed:", err);
+        } finally {
+            setBusy(false);
+        }
+    };
+
     const encodedId = encodeURIComponent(sessionId ?? "");
     const metrics = props.metrics;
     const ls = props.loopSummary;
@@ -145,9 +158,9 @@ export default function MenuBar(props: MenuBarProps) {
                                 AGU: {ls.aguPointers}
                             </span>
                         )}
-                        {ls && ls.nhwcOps > 0 && (
+                        {ls && ls.nhwcOps + (ls.nhwcTensors ?? 0) > 0 && (
                             <span style={{ ...pillStyle, borderColor: "#95de64", color: "#b7eb8f" }}>
-                                NHWC: {ls.nhwcOps}
+                                NHWC{ls.nhwcOps > 0 ? `: ${ls.nhwcOps}` : ""}
                             </span>
                         )}
                         <span style={pillStyle}>Steps: {props.historyCount}</span>
@@ -199,6 +212,13 @@ export default function MenuBar(props: MenuBarProps) {
                         </button>
                         <button disabled={!props.canRedo || busy} onClick={handleRedo}>
                             ↪ Redo
+                        </button>
+                        <button
+                            disabled={props.historyCount === 0 || busy}
+                            onClick={handleReset}
+                            title="Reset graph and history back to initial loaded model"
+                        >
+                            ↺ Reset
                         </button>
                         <a href={`/api/sessions/${encodedId}/export/onnx`} download>
                             &#10515; .onnx

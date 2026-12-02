@@ -53,8 +53,13 @@ function App() {
     const [originalGraph, setOriginalGraph] = useState<CytoscapeData | null>(null);
     const [loadError, setLoadError] = useState<string | null>(null);
 
-    const [cytoscapeLayout, setCytoscapeLayout] = useState<any>({ name: "fcose" });
-    const [nodeColor, setNodeColor] = useState<string>("#533b6e");
+    const [cytoscapeLayout, setCytoscapeLayout] = useState<any>({
+        name: "dagre",
+        rankDir: "LR",
+        nodeSep: 36,
+        rankSep: 64,
+    });
+    const [nodeColor, setNodeColor] = useState<string | undefined>(undefined);
     const [selectedNode, setSelectedNode] = useState<any | null>(null);
     const [popupPos, setPopupPos] = useState<{ x: number; y: number } | null>(null);
     const [selectedEdge, setSelectedEdge] = useState<any | null>(null);

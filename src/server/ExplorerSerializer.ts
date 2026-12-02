@@ -60,6 +60,7 @@ export interface LoopGranularitySummary {
     readonly scalar: number;
     readonly aguPointers: number;
     readonly nhwcOps: number;
+    readonly nhwcTensors: number;
     readonly tileKernels: number;
 }
 
@@ -81,9 +82,13 @@ export function collectLoopGranularitySummary(graph: OnnxGraph.Class): LoopGranu
     let scalar = 0;
     let aguPointers = 0;
     let nhwcOps = 0;
+    let nhwcTensors = 0;
     let tileKernels = 0;
 
     const visit = (g: OnnxGraph.Class): void => {
+        for (const t of g.getTensorNodes().toArray()) {
+            if (t.getMetadata("layout") === "NHWC") nhwcTensors++;
+        }
         for (const op of g.getOperationNodes().toArray()) {
             if (op.type === "Loop") {
                 const meta = getLoopSemanticMeta(op);
@@ -100,7 +105,7 @@ export function collectLoopGranularitySummary(graph: OnnxGraph.Class): LoopGranu
         }
     };
     visit(graph);
-    return { tile, vector, scalar, aguPointers, nhwcOps, tileKernels };
+    return { tile, vector, scalar, aguPointers, nhwcOps, nhwcTensors, tileKernels };
 }
 
 /**
@@ -171,6 +176,7 @@ export function generateUnifiedExplorerJson(
     }
 
     for (const cyEdge of cyJson.elements.edges) {
+        if (cyEdge.data.isCrossGraph === true) continue;
         cyEdge.data.isCrossGraph = false;
         const actualEdge = graph.getOnnxEdgeById(cyEdge.data.id);
         if (actualEdge !== undefined) {

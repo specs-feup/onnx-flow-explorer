@@ -387,6 +387,7 @@ export default function TransformationOps({
                             <label>
                                 Indexing Mode
                                 <select
+                                    name="indexingMode"
                                     style={inputStyle}
                                     value={localConfig.indexingMode}
                                     onChange={(e) =>
@@ -396,7 +397,7 @@ export default function TransformationOps({
                                         }))
                                     }
                                 >
-                                    <option value="pointer">pointer (strided AGU)</option>
+                                    <option value="pointer">pointer (AGU)</option>
                                     <option value="radix">radix (div/mod)</option>
                                 </select>
                             </label>

@@ -177,6 +177,7 @@ export interface LoopGranularitySummary {
     scalar: number;
     aguPointers: number;
     nhwcOps: number;
+    nhwcTensors?: number;
     tileKernels: number;
 }
 

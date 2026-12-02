@@ -269,15 +269,20 @@ const setupContextMenus = (
  * @param cy - The Cytoscape core instance
  * @param options - Style parameters including active stylesheet, base nodeColor, and selectedNodeId
  */
-const updateStyles = (cy: cytoscape.Core, { stylesheet, nodeColor = "#533b6e", selectedNodeId }: any) => {
+const updateStyles = (cy: cytoscape.Core, { stylesheet, nodeColor, selectedNodeId }: any) => {
     cy.nodes().removeStyle("background-color");
+    cy.nodes().removeStyle("border-color");
+    cy.nodes().removeStyle("border-width");
     if ((!stylesheet || stylesheet === defaultStylesheet) && nodeColor) {
         cy.nodes().style("background-color", nodeColor);
     }
     if (selectedNodeId) {
         const selected = cy.getElementById(selectedNodeId);
         if (selected?.nonempty()) {
-            selected.style("background-color", chroma(nodeColor).brighten(2).hex());
+            const baseColor = nodeColor || selected.style("background-color") || "#533b6e";
+            selected.style("background-color", chroma(baseColor).brighten(1.2).hex());
+            selected.style("border-color", "#ffc400");
+            selected.style("border-width", 3);
         }
     }
 };
@@ -329,7 +334,17 @@ export default function CytoscapeGraph({
     const cyRef = useRef<cytoscape.Core | null>(null);
     const apiRef = useRef<any>(null);
     const containerRef = useRef<HTMLDivElement | null>(null);
-    const [cyReady, setCyReady] = useState(false);
+    const [cyInstance, setCyInstance] = useState<cytoscape.Core | null>(null);
+
+    // Remount CytoscapeComponent cleanly whenever a new backend graph payload arrives in
+    // Visualizer Mode so cytoscape-expand-collapse never leaks collapsed state across Reset/Reload/Pipeline.
+    const mountKeyRef = useRef(0);
+    const lastDataForKeyRef = useRef<CytoscapeData | null>(null);
+    if (!editorMode && cytoscapeData !== lastDataForKeyRef.current) {
+        lastDataForKeyRef.current = cytoscapeData;
+        mountKeyRef.current += 1;
+    }
+    const mountKey = mountKeyRef.current;
 
     // Helper to safely fetch the instance without rewriting checks
     const getCy = () => cyRef.current && !cyRef.current.destroyed() ? cyRef.current : null;
@@ -345,49 +360,48 @@ export default function CytoscapeGraph({
         return () => observer.disconnect();
     }, []);
 
-    // 2. Expand/Collapse Init
+    // 2. Deterministic Expand/Collapse initialization, auto-collapse, layout, and fit
     useEffect(() => {
-        const cy = getCy();
-        if (cy && !apiRef.current) {
-            apiRef.current = (cy as any).expandCollapse({ layoutBy: null, animate: false, cueEnabled: false });
-            apiRef.current.collapseAll({ animate: false });
-        }
-    }, [cyReady]);
-
-    const prevLayoutRef = useRef<cytoscape.LayoutOptions>(layout);
-    const hasInitialLayoutRunRef = useRef(false);
-
-    // 3. Layout updates
-    useEffect(() => {
-        const cy = getCy();
+        const cy = cyInstance && !cyInstance.destroyed() ? cyInstance : null;
         if (!cy || !cytoscapeData) return;
 
-        const isExplicitLayoutChange = prevLayoutRef.current !== layout;
-        prevLayoutRef.current = layout;
-
-        if (!hasInitialLayoutRunRef.current || isExplicitLayoutChange) {
-            hasInitialLayoutRunRef.current = true;
-            cy.layout(layout).run();
-            return;
+        if (!apiRef.current || apiRef.current.__cy !== cy) {
+            const api = (cy as any).expandCollapse({
+                layoutBy: null,
+                animate: false,
+                cueEnabled: false,
+            });
+            api.__cy = cy;
+            apiRef.current = api;
         }
 
         if (!editorMode) {
-            cy.layout(layout).run();
+            expandedRegionsMap.clear();
+            try {
+                if (apiRef.current && cy.nodes(":parent").length > 0) {
+                    apiRef.current.collapseAll({ animate: false });
+                }
+            } catch {
+                // Ignore expand-collapse edge cases on graphs without compound parents
+            }
+            const layoutRunner = cy.layout(layout);
+            layoutRunner.run();
+            cy.fit(undefined, 28);
         }
-    }, [layout, cytoscapeData, editorMode, cyReady]);
+    }, [cyInstance, layout, editorMode]);
 
-    // 4. Styling updates
+    // 3. Styling updates
     useEffect(() => {
-        const cy = getCy();
+        const cy = cyInstance && !cyInstance.destroyed() ? cyInstance : null;
         if (cy && cytoscapeData) {
             updateStyles(cy, { stylesheet, nodeColor, selectedNodeId });
             cy.resize();
         }
-    }, [nodeColor, selectedNodeId, cytoscapeData, stylesheet, cyReady]);
+    }, [nodeColor, selectedNodeId, cytoscapeData, stylesheet, cyInstance]);
 
-    // 5. Events & Context Menus
+    // 4. Events & Context Menus
     useEffect(() => {
-        const cy = getCy();
+        const cy = cyInstance && !cyInstance.destroyed() ? cyInstance : null;
         if (!cy || !cytoscapeData) return;
 
         const onNodeTap = (e: any) => {
@@ -415,19 +429,23 @@ export default function CytoscapeGraph({
             cy.off("tap", "edge", onEdgeTap);
             menus.forEach(m => m.destroy());
         };
-    }, [cyReady, cytoscapeData, editorMode, onNodeSelected, onEdgeSelected, onAddNodeRequested, onEditNodeRequested, onDeleteNodeRequested, onDeleteEdgeRequested]);
+    }, [cyInstance, cytoscapeData, editorMode, onNodeSelected, onEdgeSelected, onAddNodeRequested, onEditNodeRequested, onDeleteNodeRequested, onDeleteEdgeRequested]);
 
     return (
         <div style={style} ref={containerRef}>
             {cytoscapeData && (
                 <CytoscapeComponent
+                    key={mountKey}
                     elements={CytoscapeComponent.normalizeElements(cytoscapeData.elements as any)}
                     style={{ width: "100%", height: "100%" }}
                     stylesheet={stylesheet || defaultStylesheet}
                     layout={editorMode ? { name: "preset" } : layout}
                     cy={(cy) => {
-                        cyRef.current = cy;
-                        setCyReady(true);
+                        if (cyRef.current !== cy) {
+                            cyRef.current = cy;
+                            apiRef.current = null;
+                            setCyInstance(cy);
+                        }
                     }}
                 />
             )}

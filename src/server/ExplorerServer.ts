@@ -9,7 +9,6 @@ import type { Express, NextFunction, Request, Response } from "express";
 import {
     AttributeType,
     DataType,
-    HistoryManager,
     OnnxGraph,
     OpRegistry,
     initializeSchemaRegistry,
@@ -374,13 +373,12 @@ export function createExplorerApp(options: ExplorerServerOptions = {}): Explorer
 
             const newGraph = createGraphFromCytoscape(cyJson);
             const session = res.locals["session"] as ExplorerSession;
-            session.graph = newGraph;
-            session.history = new HistoryManager(newGraph);
+            const state = session.replaceGraph(newGraph);
 
             res.json({
                 success: true,
                 message: "ONNX graph compiled and validated successfully.",
-                ...session.getState(),
+                ...state,
             });
         } catch (error) {
             res.status(400).json({
@@ -488,6 +486,16 @@ export function createExplorerApp(options: ExplorerServerOptions = {}): Explorer
             const session = res.locals["session"] as ExplorerSession;
             const patch = session.redo();
             res.json({ success: patch !== null, patch, ...session.getState() });
+        } catch (error) {
+            res.status(500).json({ success: false, error: String(error) });
+        }
+    });
+
+    app.post("/api/sessions/:sessionId/reset", requireSession, (_req: Request, res: Response) => {
+        try {
+            const session = res.locals["session"] as ExplorerSession;
+            const state = session.reset();
+            res.json({ success: true, name: session.name, ...state });
         } catch (error) {
             res.status(500).json({ success: false, error: String(error) });
         }
@@ -659,12 +667,14 @@ export async function startExplorerServer(
     const port = options.port ?? 3000;
     const handle = createExplorerApp(options);
 
+    let preloadedSessionId: string | undefined;
     if (options.initialFile !== undefined && options.initialFile.length > 0) {
         const session = await ExplorerSession.fromFile(
             options.initialFile,
             path.basename(options.initialFile),
         );
-        handle.sessions.set(makeSessionId(session.name), session);
+        preloadedSessionId = makeSessionId(session.name);
+        handle.sessions.set(preloadedSessionId, session);
     }
 
     const server = await new Promise<Server>((resolve) => {
@@ -673,6 +683,9 @@ export async function startExplorerServer(
 
     console.log(`\n======================================================`);
     console.log(`ONNX-Flow Explorer Server running at http://localhost:${port}`);
+    if (preloadedSessionId !== undefined) {
+        console.log(`Preloaded Session: http://localhost:${port}/app/${preloadedSessionId}`);
+    }
     console.log(
         `API: http://localhost:${port}/api/health | /api/schemas | /api/files | /api/sessions`,
     );

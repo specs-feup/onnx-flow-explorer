@@ -9,11 +9,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Select from "react-select";
 import {
+    fetchActiveSessions,
     getAvailableFiles,
     startBlankSession,
     startFileSession,
     startSampleSession,
     uploadModelSession,
+    type ActiveSessionInfo,
     type ServerFileInfo,
 } from "@/api/api.ts";
 import type { SampleWorkloadInfo } from "@/types/Onnx.ts";
@@ -38,6 +40,7 @@ export default function Home() {
 
     const [onnxFiles, setOnnxFiles] = useState<ServerFileInfo[]>([]);
     const [samples, setSamples] = useState<SampleWorkloadInfo[]>([]);
+    const [activeSessions, setActiveSessions] = useState<ActiveSessionInfo[]>([]);
     const [loading, setLoading] = useState<boolean>(true);
     const [busyId, setBusyId] = useState<string | null>(null);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -49,9 +52,13 @@ export default function Home() {
         setLoading(true);
         setErrorMsg(null);
         try {
-            const res = await getAvailableFiles();
+            const [res, sessions] = await Promise.all([
+                getAvailableFiles(),
+                fetchActiveSessions().catch(() => [] as ActiveSessionInfo[]),
+            ]);
             setOnnxFiles(res.files);
             setSamples(res.samples);
+            setActiveSessions(sessions);
         } catch (err) {
             setErrorMsg(err instanceof Error ? err.message : String(err));
         } finally {
@@ -199,6 +206,40 @@ export default function Home() {
                     >
                         {errorMsg}
                     </div>
+                )}
+
+                {activeSessions.length > 0 && (
+                    <section>
+                        <h2 style={{ fontSize: "16px", marginBottom: "10px", color: "#87e8de" }}>
+                            Active Sessions ({activeSessions.length})
+                        </h2>
+                        <div className="home-list">
+                            {activeSessions.map((s) => (
+                                <div key={s.sessionId} className="model-list-item">
+                                    <div className="model-list-primary">
+                                        <div className="model-card-icon">🟢</div>
+                                        <div>
+                                            <div className="model-card-name">{s.name}</div>
+                                            <div className="model-list-meta" style={{ marginTop: "2px" }}>
+                                                <span className="meta-val">{s.sessionId}</span>
+                                                <span className="meta-label">
+                                                    {s.historyCount} history steps
+                                                </span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <button
+                                        className="home-btn home-btn-primary"
+                                        onClick={() =>
+                                            navigate(`/app/${encodeURIComponent(s.sessionId)}`)
+                                        }
+                                    >
+                                        Resume Session
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
+                    </section>
                 )}
 
                 <section>

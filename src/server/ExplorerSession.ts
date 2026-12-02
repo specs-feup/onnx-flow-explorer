@@ -215,6 +215,7 @@ export class ExplorerSession {
     public registry: TransformationRegistry;
     public config: ExplorerConfig;
     private redoDepth: number = 0;
+    private initialOnnxJson: RawOnnxModel;
 
     public static async fromFile(
         filePath: string,
@@ -251,6 +252,26 @@ export class ExplorerSession {
         this.registry = new TransformationRegistry(
             customRecipes ?? createDefaultCanonicalizationRecipes(),
         );
+        this.initialOnnxJson = convertFlowGraphToOnnxJson(graph);
+    }
+
+    /** Resets the session's graph and history back to its initial loaded snapshot. */
+    public reset(): ExplorerGraphState {
+        const restored = createGraph(this.initialOnnxJson);
+        inferShapes(restored);
+        this.graph = restored;
+        this.history = new HistoryManager(restored);
+        this.redoDepth = 0;
+        return this.getState();
+    }
+
+    /** Replaces the active graph (e.g., after interactive Cytoscape compilation) and clears history. */
+    public replaceGraph(newGraph: OnnxGraph.Class): ExplorerGraphState {
+        this.graph = newGraph;
+        this.history = new HistoryManager(newGraph);
+        this.redoDepth = 0;
+        this.initialOnnxJson = convertFlowGraphToOnnxJson(newGraph);
+        return this.getState();
     }
 
     public toDecompositionOptions(
@@ -471,7 +492,10 @@ export class ExplorerSession {
     }
 
     public runPipeline(overrides?: Partial<ExplorerConfig>): ExplorerPipelineRunResult {
-        const opts = this.toDecompositionOptions(overrides);
+        if (overrides !== undefined && Object.keys(overrides).length > 0) {
+            this.config = { ...this.config, ...overrides };
+        }
+        const opts = this.toDecompositionOptions();
         const transformer = new OnnxGraphTransformer(opts);
         const pm = transformer.buildPassManager();
         const report = pm.runWithReport(this.graph, this.history);

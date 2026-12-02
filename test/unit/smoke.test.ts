@@ -186,9 +186,16 @@ describe("ONNX-Flow Explorer backend", () => {
                 })
             ).json()) as {
                 success: boolean;
-                state: { graph: { elements: { nodes: Array<{ data: { id: string } }> } } };
+                state: {
+                    config: { targetProfile?: string; vectorWidth?: number; fuse: boolean };
+                    historyCount: number;
+                    graph: { elements: { nodes: Array<{ data: { id: string } }> } };
+                };
             };
             expect(pipeRes.success).toBe(true);
+            expect(pipeRes.state.config.vectorWidth).toBe(4);
+            expect(pipeRes.state.config.fuse).toBe(true);
+            expect(pipeRes.state.historyCount).toBeGreaterThan(0);
 
             const firstNodeId = pipeRes.state.graph.elements.nodes[0]?.data.id ?? "";
             const lineageRes = (await (
@@ -198,6 +205,20 @@ describe("ONNX-Flow Explorer backend", () => {
             ).json()) as { success: boolean; nodeId: string };
             expect(lineageRes.success).toBe(true);
             expect(lineageRes.nodeId).toBe(firstNodeId);
+
+            // Reset restores initial graph and clears history
+            const resetRes = (await (
+                await fetch(`${base}/api/sessions/${created.sessionId}/reset`, {
+                    method: "POST",
+                })
+            ).json()) as {
+                success: boolean;
+                historyCount: number;
+                metrics: { loopCount: number };
+            };
+            expect(resetRes.success).toBe(true);
+            expect(resetRes.historyCount).toBe(0);
+            expect(resetRes.metrics.loopCount).toBe(0);
         } finally {
             handle.clearTimers();
             await new Promise<void>((resolve) => server.close(() => resolve()));

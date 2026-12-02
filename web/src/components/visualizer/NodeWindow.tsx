@@ -6,10 +6,10 @@
  * on-demand provenance/lineage lookup from `/api/sessions/:id/lineage/:nodeId`.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import CytoscapeGraph from "@/components/Cytoscape.tsx";
 import type { CytoscapeData } from "@/types/Cytoscape.ts";
-import { fetchNodeLineage } from "@/api/api.ts";
+import { fetchNodeLineage, regionsToCompoundNodes } from "@/api/api.ts";
 import {
     formatDataType,
     type LoopSemanticMeta,
@@ -50,13 +50,38 @@ export default function NodePopup({
         setLineageError(null);
     }, [selectedNode?.id]);
 
+    const regions: CytoscapeData[] = Array.isArray(selectedNode?.onnxData?.regions)
+        ? selectedNode.onnxData.regions
+        : [];
+    const hasRegions = regions.length > 0;
+
+    // Deep-clone, flatten any nested sub-loops, and drop any edges targeting outside nodes
+    // so the Subgraph modal can never crash on outer-graph references.
+    const activeSubgraphData = useMemo<CytoscapeData | null>(() => {
+        if (!showLoopWindow || !hasRegions) return null;
+        const raw = regions[activeRegionIdx];
+        if (!raw) return null;
+        const flattened = regionsToCompoundNodes(structuredClone(raw));
+        const nodeIds = new Set(
+            (flattened.elements?.nodes ?? []).map((n: any) => n?.data?.id).filter(Boolean),
+        );
+        const safeEdges = (flattened.elements?.edges ?? []).filter(
+            (e: any) => nodeIds.has(e?.data?.source) && nodeIds.has(e?.data?.target),
+        );
+        return {
+            ...flattened,
+            elements: {
+                nodes: flattened.elements?.nodes ?? [],
+                edges: safeEdges,
+            },
+        };
+    }, [showLoopWindow, hasRegions, regions, activeRegionIdx]);
+
     if (!selectedNode || !popupPos) return null;
 
     const onnxData = selectedNode.onnxData ?? {};
     const kind: string = onnxData.kind ?? (onnxData.tensorType ? "TensorNode" : onnxData.opType ? "OperationNode" : "ConstantNode");
     const metadata: Record<string, unknown> = onnxData.metadata ?? {};
-    const regions: CytoscapeData[] = Array.isArray(onnxData.regions) ? onnxData.regions : [];
-    const hasRegions = regions.length > 0;
     const loopMeta: LoopSemanticMeta | undefined =
         onnxData.loopSemanticMeta ?? (metadata["loopSemantics"] as LoopSemanticMeta | undefined);
     const dataLayout = metadata["dataLayout"] as string | undefined;
@@ -175,7 +200,9 @@ export default function NodePopup({
                             </div>
                         )}
                         {Array.isArray(onnxData.inputs) && onnxData.inputs.length > 0 && (
-                            <div><strong>Inputs:</strong> {onnxData.inputs.join(", ")}</div>
+                            <div style={{ overflowWrap: "anywhere", wordBreak: "break-word" }}>
+                                <strong>Inputs:</strong> {onnxData.inputs.join(", ")}
+                            </div>
                         )}
                         {onnxData.attributes && Object.keys(onnxData.attributes).length > 0 && (
                             <div>
@@ -361,6 +388,7 @@ export default function NodePopup({
                                 padding: "12px",
                                 display: "flex",
                                 flexDirection: "column",
+                                overflow: "hidden",
                             }}
                             onClick={(e) => e.stopPropagation()}
                         >
@@ -403,12 +431,15 @@ export default function NodePopup({
                             <CytoscapeGraph
                                 style={{
                                     width: "100%",
-                                    flexGrow: 1,
+                                    flex: "1 1 0%",
+                                    minHeight: 0,
+                                    overflow: "hidden",
+                                    position: "relative",
                                     border: "2px solid rgb(74, 70, 82)",
                                     borderRadius: "5px",
                                     backgroundColor: "#1d1b20",
                                 }}
-                                cytoscapeData={regions[activeRegionIdx]}
+                                cytoscapeData={activeSubgraphData}
                                 layout={cytoscapeLayout ?? { name: "dagre", rankDir: "LR" }}
                                 stylesheet={cytoscapeStylesheet}
                                 nodeColor={nodeColor}

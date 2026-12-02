@@ -97,8 +97,10 @@ export function regionsToCompoundNodes(graphData: any): CytoscapeData {
         return graphData;
     }
 
-    const allNodes = [...graphData.elements.nodes];
-    const allEdges = [...(graphData.elements.edges || [])];
+    // Deep-clone top-level arrays so Cytoscape / expand-collapse in-place edge mutations
+    // can never corrupt nested `onnxData.regions[i].elements` snapshots.
+    const allNodes = graphData.elements.nodes.map((n: any) => structuredClone(n));
+    const allEdges = (graphData.elements.edges || []).map((e: any) => structuredClone(e));
     const existingNodeIds = new Set<string>(
         allNodes.map((n: any) => n.data?.id).filter(Boolean),
     );
@@ -124,14 +126,13 @@ export function regionsToCompoundNodes(graphData: any): CytoscapeData {
 
                             if (!existingNodeIds.has(innerNode.data.id)) {
                                 existingNodeIds.add(innerNode.data.id);
-                                allNodes.push({
-                                    ...innerNode,
-                                    data: {
-                                        ...innerNode.data,
-                                        parent: parentId,
-                                        regionIndex: regionIdx,
-                                    },
-                                });
+                                const clonedInner = structuredClone(innerNode);
+                                clonedInner.data = {
+                                    ...clonedInner.data,
+                                    parent: parentId,
+                                    regionIndex: regionIdx,
+                                };
+                                allNodes.push(clonedInner);
                             }
                         }
                     }
@@ -141,7 +142,7 @@ export function regionsToCompoundNodes(graphData: any): CytoscapeData {
                             const eid = edge?.data?.id;
                             if (!eid || !existingEdgeIds.has(eid)) {
                                 if (eid) existingEdgeIds.add(eid);
-                                allEdges.push(edge);
+                                allEdges.push(structuredClone(edge));
                             }
                         }
                     }
@@ -382,6 +383,30 @@ export async function redoTransformation(sessionId: string): Promise<ExplorerGra
         method: "POST",
     });
     return parseJsonOrThrow<ExplorerGraphState>(response, "Failed to redo");
+}
+
+/** Resets the session's graph and history back to its initial loaded state. */
+export async function resetSession(sessionId: string): Promise<ExplorerGraphState> {
+    const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/reset`, {
+        method: "POST",
+    });
+    return parseJsonOrThrow<ExplorerGraphState>(response, "Failed to reset session");
+}
+
+export interface ActiveSessionInfo {
+    sessionId: string;
+    name: string;
+    historyCount: number;
+}
+
+/** Lists currently active backend sessions (including any preloaded via CLI `--file`). */
+export async function fetchActiveSessions(): Promise<ActiveSessionInfo[]> {
+    const response = await fetch("/api/sessions");
+    const data = await parseJsonOrThrow<{
+        success: boolean;
+        activeSessions: ActiveSessionInfo[];
+    }>(response, "Failed to fetch active sessions");
+    return data.activeSessions || [];
 }
 
 /** Fetches the history step list with selective undo feasibility. */
