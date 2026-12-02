@@ -1,0 +1,93 @@
+{
+    "name": "@specs-feup/onnx-flow-template",
+    "version": "0.1.0",
+    "engines": {
+        "node": ">=20"
+    },
+    "publishConfig": {
+        "access": "public"
+    },
+    "description": "Template repository for @specs-feup/onnx-flow ecosystem packages (TypeScript ESM, ESLint 9, Prettier, Vitest, Husky, GitHub Actions).",
+    "type": "module",
+    "main": "./out/src/index.js",
+    "types": "./out/src/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./out/src/index.d.ts",
+            "default": "./out/src/index.js"
+        }
+    },
+    "files": [
+        "out/src/",
+        "package.json",
+        "README.md",
+        "CHANGELOG.md",
+        "LICENSE"
+    ],
+    "keywords": [
+        "onnx",
+        "onnx-flow",
+        "compiler",
+        "typescript"
+    ],
+    "scripts": {
+        "clean": "rimraf out",
+        "build": "tsc",
+        "build:watch": "tsc --watch",
+        "typecheck": "tsc --noEmit",
+        "format": "prettier --write \"{src,test}/**/*.{ts,js,json}\" package.json",
+        "lint": "eslint \"{src,test}/**/*.{ts,js}\" --fix",
+        "lint:check": "eslint \"{src,test}/**/*.{ts,js}\"",
+        "test": "vitest run",
+        "test:unit": "vitest run test/unit",
+        "pretest:integration": "npm run build",
+        "test:integration": "vitest run test/integration",
+        "test:watch": "vitest",
+        "test:coverage": "vitest run --coverage",
+        "test:ci": "vitest run --coverage",
+        "use:local": "npm link --force ../onnx-flow",
+        "use:npm": "npm unlink --no-save @specs-feup/onnx-flow && npm install",
+        "prepare": "husky install || true",
+        "prepublishOnly": "npm run clean && npm run build && npm run typecheck && npm run lint:check && npm run test:unit"
+    },
+    "author": "SPECS-FEUP",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/specs-feup/onnx-flow-template.git"
+    },
+    "homepage": "https://github.com/specs-feup/onnx-flow-template#readme",
+    "license": "Apache-2.0",
+    "dependencies": {
+        "@specs-feup/onnx-flow": "^1.1.1"
+    },
+    "devDependencies": {
+        "@eslint/js": "^9.39.2",
+        "@types/node": "^22.10.0",
+        "@typescript-eslint/eslint-plugin": "^8.54.0",
+        "@typescript-eslint/parser": "^8.54.0",
+        "@vitest/coverage-v8": "^5.0.3",
+        "eslint": "^9.39.2",
+        "eslint-config-prettier": "^10.1.8",
+        "eslint-plugin-prettier": "^5.5.5",
+        "globals": "^17.3.0",
+        "husky": "^8.0.0",
+        "lint-staged": "^15.5.0",
+        "prettier": "^3.8.1",
+        "rimraf": "^6.0.1",
+        "typescript": "^5.7.2",
+        "typescript-eslint": "^8.54.0",
+        "vitest": "^5.0.3"
+    },
+    "lint-staged": {
+        "{src,test}/**/*.{ts,js}": [
+            "prettier --write",
+            "eslint --fix"
+        ],
+        "{src,test}/**/*.json": [
+            "prettier --write"
+        ],
+        "package.json": [
+            "prettier --write"
+        ]
+    }
+}
