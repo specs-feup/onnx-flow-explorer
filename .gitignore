@@ -1,6 +1,7 @@
 # Build artifacts
 /out
 /dist
+web/dist/
 *.tsbuildinfo
 node_modules/
 

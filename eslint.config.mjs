@@ -57,6 +57,6 @@ export default [
         },
     },
     {
-        ignores: ["dist/", "out/", "node_modules/", "coverage/", "*.min.js"],
+        ignores: ["dist/", "out/", "web/", "node_modules/", "coverage/", "*.min.js"],
     },
 ];

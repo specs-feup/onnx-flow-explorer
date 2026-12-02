@@ -1,29 +1,35 @@
-import {
-    OnnxGraph,
-    GraphBuilder,
-    TensorNode,
-    DataType,
-    OnnxGraphTransformer,
-    collectGraphMetrics,
-    type GraphMetrics,
-    type BuiltinTargetProfileName,
-} from "@specs-feup/onnx-flow";
-
-/**
- * Starter example demonstrating `@specs-feup/onnx-flow` compilation and metrics collection.
- * Replace this module with your package implementation.
- */
-export function runSampleReluLowering(
-    targetProfile: BuiltinTargetProfileName = "vector-dsp",
-): GraphMetrics {
-    const graph = OnnxGraph.create();
-    const builder = new GraphBuilder(graph, "sample");
-    const x = builder.createTensor("X", DataType.FLOAT, [1, 4], "input");
-    const [y] = builder.createOp("Relu", [x], {}, [{ type: DataType.FLOAT, shape: [1, 4] }]);
-    if (y.is(TensorNode)) {
-        y.as(TensorNode).setType("output");
-    }
-
-    new OnnxGraphTransformer({ targetProfile }).apply(graph, false);
-    return collectGraphMetrics(graph);
-}
+export {
+    collectLoopGranularitySummary,
+    generateUnifiedExplorerJson,
+    type LoopGranularitySummary,
+    type UnifiedEdge,
+    type UnifiedExplorerJson,
+    type UnifiedNode,
+    type UnifiedNodeData,
+} from "./server/ExplorerSerializer.js";
+export { createGraphFromCytoscape } from "./server/CytoscapeLoader.js";
+export {
+    EXPLORER_PASS_NAMES,
+    ExplorerSession,
+    MATRIX_NPU_EXPLORER_PROFILE,
+    createDefaultExplorerConfig,
+    getExplorerProfileSummaries,
+    resolveExplorerProfile,
+    type ExplorerConfig,
+    type ExplorerGraphState,
+    type ExplorerHistoryStepSummary,
+    type ExplorerPassName,
+    type ExplorerPassRunResult,
+    type ExplorerPipelineRunResult,
+} from "./server/ExplorerSession.js";
+export {
+    createExplorerApp,
+    startExplorerServer,
+    type ExplorerAppHandle,
+    type ExplorerServerOptions,
+} from "./server/ExplorerServer.js";
+export {
+    SAMPLE_WORKLOADS,
+    findSampleWorkload,
+    type SampleWorkloadDescriptor,
+} from "./server/SampleWorkloads.js";

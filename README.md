@@ -1,57 +1,58 @@
-# onnx-flow-template
+# @specs-feup/onnx-flow-explorer
 
-Standard TypeScript repository template for the **`@specs-feup/onnx-flow`** ecosystem (`onnx-flow-hw`, `onnx-flow-atlas`, `onnx-flow-cli`, `onnx-flow-explorer`, `onnx-flow-examples`).
+Interactive web visualizer, compiler workbench, and graph editor for **[`@specs-feup/onnx-flow`](https://github.com/specs-feup/onnx-flow)**.
 
-Matches `@specs-feup/onnx-flow`'s exact tooling:
-- **Node.js >= 20** + native ESM (`"type": "module"`, `NodeNext`)
-- **TypeScript 5.7** with strict compiler flags (`strict`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `noPropertyAccessFromIndexSignature`)
-- **ESLint 9** flat config (`typescript-eslint` v8 type-aware rules) + **Prettier 3**
-- **Vitest 5** with v8 coverage (`test/unit/` & `test/integration/`)
-- **Husky + lint-staged** pre-commit hook and **GitHub Actions CI** (also callable as a reusable workflow)
+## Features
+
+- **Hardware-Aware Compiler Controls**: Choose target profiles (`vector-dsp`, `matrix-npu`, `scalar-cgra`, or manual), configure `preferredLayout` (`NCHW`/`NHWC`), `matrixTile` (`[M, N, K]`), `vectorWidth`, `specializeShapes`, loop fusion (`fuse`, `fuseMultiOutput`, `useScanOutputs`), `indexingMode` (`pointer` / `radix`), `schedulePreset`, and `tileSize`.
+- **Pipeline & Single-Pass Execution**: Run the full compiler pipeline with live per-pass telemetry, execute individual passes (`LayoutLegalization`, `MatrixTileLowering`, `VectorLoopLowering`, `LoopLowering`, `Canonicalization`, `CommonSubexpressionElimination`, `DeadCodeElimination`, etc.), or step through single recipe opportunities.
+- **Rich Graph Inspection & Provenance**: Interactive Cytoscape.js visualization with compound subgraph expansion (`Loop`, `If`, `Scan`), `LoopSemanticMeta` cards (granularity, axes, carries, AGU pointers), `NHWC` layout badges, on-demand node lineage lookup, and selective step-level undo/redo.
+- **Interactive Graph Editor**: Create, edit, and delete `TensorNode`, `ConstantNode`, and `OperationNode` elements with backend schema catalog validation (`GET /api/schemas`), then recompile back into a validated ONNX-Flow IR graph.
+- **Built-in Samples, Upload & Exports**: Launch built-in sample workloads, upload local `.onnx` / `.json` models, browse a `--models` directory, or export to binary `.onnx`, ONNX `.json`, Unified Cytoscape `.json`, or Graphviz `.dot`.
 
 ---
 
-## Using This Template
+## Quick Start
 
-1. On GitHub, click **"Use this template" → "Create a new repository"** (or run `gh repo create specs-feup/<new-repo> --template specs-feup/onnx-flow-template --clone`).
-2. Update `package.json`:
-   - `name` (`@specs-feup/<new-repo>`)
-   - `description`, `repository`, `homepage`, `keywords`, and `bin` (if CLI)
-3. Replace `src/index.ts`, `test/unit/smoke.test.ts`, `README.md`, and `CHANGELOG.md`.
-4. Install and verify:
+### 1. Install dependencies
 
 ```bash
 npm install
-npm run typecheck
-npm run lint:check
-npm run build
-npm test
+npm run install:web
 ```
 
-### Local Co-Development with `../onnx-flow`
+### 2. Local Co-Development with `../onnx-flow` (optional)
 
 ```bash
-npm run use:local   # Link against local sibling ../onnx-flow checkout
+npm run use:local   # Link against sibling ../onnx-flow checkout
 npm run use:npm     # Restore published @specs-feup/onnx-flow from npm
 ```
 
-### Reusable GitHub Actions CI (Optional)
+### 3. Build & Run
 
-Existing ecosystem repositories can call this repository's CI directly instead of duplicating workflow YAML:
+```bash
+# Build backend + React frontend bundle
+npm run build:all
 
-```yaml
-name: CI
-on:
-  push:
-    branches: [main, master]
-  pull_request:
-    branches: [main, master]
+# Start standalone server serving both API and built UI (http://localhost:3000)
+npm start -- --port 3000 --models ./models
+```
 
-jobs:
-  ci:
-    uses: specs-feup/onnx-flow-template/.github/workflows/ci.yml@main
-    with:
-      install-graphviz: false
+Or run backend + Vite dev server concurrently with hot reload:
+
+```bash
+npm run dev
+```
+
+---
+
+## Verification
+
+```bash
+npm run typecheck
+npm run lint:check
+npm run build:all
+npm run test:unit
 ```
 
 ---

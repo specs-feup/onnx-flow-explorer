@@ -1,5 +1,5 @@
 {
-    "name": "@specs-feup/onnx-flow-template",
+    "name": "@specs-feup/onnx-flow-explorer",
     "version": "0.1.0",
     "engines": {
         "node": ">=20"
@@ -7,10 +7,13 @@
     "publishConfig": {
         "access": "public"
     },
-    "description": "Template repository for @specs-feup/onnx-flow ecosystem packages (TypeScript ESM, ESLint 9, Prettier, Vitest, Husky, GitHub Actions).",
+    "description": "Interactive web visualizer, graph editor, transformation explorer, and lineage inspector for @specs-feup/onnx-flow.",
     "type": "module",
     "main": "./out/src/index.js",
     "types": "./out/src/index.d.ts",
+    "bin": {
+        "onnx-flow-explorer": "./out/src/cli.js"
+    },
     "exports": {
         ".": {
             "types": "./out/src/index.d.ts",
@@ -19,6 +22,7 @@
     },
     "files": [
         "out/src/",
+        "web/dist/",
         "package.json",
         "README.md",
         "CHANGELOG.md",
@@ -28,11 +32,16 @@
         "onnx",
         "onnx-flow",
         "compiler",
+        "visualizer",
+        "cytoscape",
+        "explorer",
         "typescript"
     ],
     "scripts": {
-        "clean": "rimraf out",
+        "clean": "rimraf out web/dist",
         "build": "tsc",
+        "build:web": "npm --prefix web run build",
+        "build:all": "npm run build && npm run build:web",
         "build:watch": "tsc --watch",
         "typecheck": "tsc --noEmit",
         "format": "prettier --write \"{src,test}/**/*.{ts,js,json}\" package.json",
@@ -40,32 +49,40 @@
         "lint:check": "eslint \"{src,test}/**/*.{ts,js}\"",
         "test": "vitest run",
         "test:unit": "vitest run test/unit",
-        "pretest:integration": "npm run build",
-        "test:integration": "vitest run test/integration",
         "test:watch": "vitest",
         "test:coverage": "vitest run --coverage",
         "test:ci": "vitest run --coverage",
+        "start": "node out/src/cli.js",
+        "dev:server": "npm run build && node out/src/cli.js",
+        "dev:web": "npm --prefix web run dev",
+        "dev": "concurrently \"npm run dev:server\" \"npm run dev:web\"",
+        "install:web": "npm --prefix web install",
         "use:local": "npm link --force ../onnx-flow",
         "use:npm": "npm unlink --no-save @specs-feup/onnx-flow && npm install",
         "prepare": "husky install || true",
-        "prepublishOnly": "npm run clean && npm run build && npm run typecheck && npm run lint:check && npm run test:unit"
+        "prepublishOnly": "npm run clean && npm run build:all && npm run typecheck && npm run lint:check && npm run test:unit"
     },
     "author": "SPECS-FEUP",
     "repository": {
         "type": "git",
-        "url": "git+https://github.com/specs-feup/onnx-flow-template.git"
+        "url": "git+https://github.com/specs-feup/onnx-flow-explorer.git"
     },
-    "homepage": "https://github.com/specs-feup/onnx-flow-template#readme",
+    "homepage": "https://github.com/specs-feup/onnx-flow-explorer#readme",
     "license": "Apache-2.0",
     "dependencies": {
-        "@specs-feup/onnx-flow": "^1.1.1"
+        "@specs-feup/onnx-flow": "^1.1.3",
+        "express": "^5.1.0",
+        "yargs": "^17.7.2"
     },
     "devDependencies": {
         "@eslint/js": "^9.39.2",
+        "@types/express": "^5.0.0",
         "@types/node": "^22.10.0",
+        "@types/yargs": "^17.0.33",
         "@typescript-eslint/eslint-plugin": "^8.54.0",
         "@typescript-eslint/parser": "^8.54.0",
         "@vitest/coverage-v8": "^5.0.3",
+        "concurrently": "^9.1.2",
         "eslint": "^9.39.2",
         "eslint-config-prettier": "^10.1.8",
         "eslint-plugin-prettier": "^5.5.5",
