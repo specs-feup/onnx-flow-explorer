@@ -13,8 +13,8 @@ import {
 } from "../../src/index.js";
 
 describe("SampleWorkloads & ExplorerSession", () => {
-    it("builds and validates all 5 built-in sample workloads", () => {
-        expect(SAMPLE_WORKLOADS.length).toBe(5);
+    it("builds and validates all 6 built-in sample workloads", () => {
+        expect(SAMPLE_WORKLOADS.length).toBe(6);
         for (const sample of SAMPLE_WORKLOADS) {
             expect(findSampleWorkload(sample.id)).toBe(sample);
             const g = sample.build();

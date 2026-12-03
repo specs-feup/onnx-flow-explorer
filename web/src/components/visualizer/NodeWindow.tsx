@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import CytoscapeGraph from "@/components/Cytoscape.tsx";
 import type { CytoscapeData } from "@/types/Cytoscape.ts";
 import { fetchNodeLineage, regionsToCompoundNodes } from "@/api/api.ts";
+import defaultStylesheet from "@/styles/cytoscape/default.ts";
 import {
     formatDataType,
     type LoopSemanticMeta,
@@ -479,7 +480,17 @@ export default function NodePopup({
                                     position: "relative",
                                     border: "2px solid rgb(74, 70, 82)",
                                     borderRadius: "5px",
-                                    backgroundColor: "#1d1b20",
+                                    backgroundColor:
+                                        !cytoscapeStylesheet ||
+                                        cytoscapeStylesheet === defaultStylesheet
+                                            ? "#F8FAFC"
+                                            : "#1d1b20",
+                                    backgroundImage:
+                                        !cytoscapeStylesheet ||
+                                        cytoscapeStylesheet === defaultStylesheet
+                                            ? "radial-gradient(#cbd5e1 1px, transparent 1px)"
+                                            : undefined,
+                                    backgroundSize: "18px 18px",
                                 }}
                                 cytoscapeData={activeSubgraphData}
                                 layout={cytoscapeLayout ?? { name: "dagre", rankDir: "LR" }}

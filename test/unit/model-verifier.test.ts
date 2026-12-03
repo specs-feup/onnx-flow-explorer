@@ -90,4 +90,19 @@ describe("ModelVerifier & ORT Equivalence Endpoint", () => {
             await new Promise<void>((resolve) => server.close(() => resolve()));
         }
     }, 30000);
+
+    it("verifies equivalence on the 6th sample workload (2-Layer MLP Block) under matrix-npu", async () => {
+        const mlp = findSampleWorkload("sample:mlp-block")!;
+        const session = new ExplorerSession(mlp.build(), mlp.name, {
+            targetProfile: "matrix-npu",
+        });
+        const res = session.runPipeline();
+        expect(res.state.loopSummary.tile).toBeGreaterThan(0);
+
+        const report = await session.verifyEquivalence();
+        expect(report.error).toBeUndefined();
+        expect(report.passed).toBe(true);
+        expect(report.outputs[0].currentShape).toEqual([4, 4]);
+        expect(report.outputs[0].maxAbsDiff).toBeLessThan(1e-4);
+    }, 30000);
 });

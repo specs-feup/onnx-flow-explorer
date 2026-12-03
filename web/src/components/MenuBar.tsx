@@ -1,13 +1,14 @@
 /**
  * @file MenuBar.tsx
- * @description Top navigation bar and toolbar for ONNX-Flow Explorer. Shows live graph
- * metrics and lowering badges (tile / vec / AGU / NHWC), layout/theme/color pickers,
- * backend-driven Undo/Redo, export downloads (.onnx, .json, unified .json, .dot),
- * and Visualizer / Editor mode switching.
+ * @description Top navigation bar and functionally grouped toolbar for ONNX-Flow Explorer.
+ * Organizes controls into clear visual groups:
+ *   Row 1: Navigation + Model Title + Visualizer/Editor Segmented Switch + Live Metric Pills
+ *   Row 2: [Primary Actions] | [History] | [View & Style] | [Export ▾]
  */
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { Link, useParams } from "react-router-dom";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 
 import Dropdown from "@/components/visualizer/LayoutSelector";
 import ColorPicker from "@/components/visualizer/ColorPicker.tsx";
@@ -39,7 +40,7 @@ interface MenuBarProps {
     setLayout: (layout: string) => void;
     setStylesheet: (stylesheet: any) => void;
     nodeColor?: string;
-    setNodeColor?: (c: string) => void;
+    setNodeColor?: (c: string | undefined) => void;
     editorMode: {
         isActive: boolean;
         setMode: (activate: boolean) => void;
@@ -60,9 +61,29 @@ const pillStyle: CSSProperties = {
     borderRadius: "999px",
     fontSize: "11px",
     fontWeight: 600,
-    backgroundColor: "#2c2a30",
-    border: "1px solid #5f5c66",
+    backgroundColor: "#25242d",
+    border: "1px solid #4d4a59",
     color: "#e5e5e7",
+};
+
+const groupBoxStyle: CSSProperties = {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "5px",
+    padding: "3px 6px",
+    borderRadius: "7px",
+    backgroundColor: "rgba(255, 255, 255, 0.03)",
+    border: "1px solid #353342",
+};
+
+const groupLabelStyle: CSSProperties = {
+    fontSize: "10px",
+    fontWeight: 700,
+    textTransform: "uppercase",
+    letterSpacing: "0.06em",
+    color: "#8f8d9e",
+    marginRight: "2px",
+    userSelect: "none",
 };
 
 export default function MenuBar(props: MenuBarProps) {
@@ -71,10 +92,48 @@ export default function MenuBar(props: MenuBarProps) {
     const [verifying, setVerifying] = useState(false);
     const [verifyReport, setVerifyReport] = useState<VerificationReport | null>(null);
 
-    // Clear stale verification status whenever the graph changes
     useEffect(() => {
         setVerifyReport(null);
     }, [props.historyCount, props.metrics?.totalOps, sessionId]);
+
+    const handleUndo = useCallback(async () => {
+        if (!sessionId || !props.canUndo || busy) return;
+        setBusy(true);
+        try {
+            const nextState = await undoTransformation(sessionId);
+            props.onStateUpdated(nextState);
+        } catch (err) {
+            console.error("Undo failed:", err);
+        } finally {
+            setBusy(false);
+        }
+    }, [sessionId, props, busy]);
+
+    const handleRedo = useCallback(async () => {
+        if (!sessionId || !props.canRedo || busy) return;
+        setBusy(true);
+        try {
+            const nextState = await redoTransformation(sessionId);
+            props.onStateUpdated(nextState);
+        } catch (err) {
+            console.error("Redo failed:", err);
+        } finally {
+            setBusy(false);
+        }
+    }, [sessionId, props, busy]);
+
+    const handleReset = async () => {
+        if (!sessionId || busy) return;
+        setBusy(true);
+        try {
+            const nextState = await resetSession(sessionId);
+            props.onStateUpdated(nextState);
+        } catch (err) {
+            console.error("Reset failed:", err);
+        } finally {
+            setBusy(false);
+        }
+    };
 
     const handleVerify = async () => {
         if (!sessionId || verifying) return;
@@ -97,44 +156,26 @@ export default function MenuBar(props: MenuBarProps) {
         }
     };
 
-    const handleUndo = async () => {
-        if (!sessionId || !props.canUndo || busy) return;
-        setBusy(true);
-        try {
-            const nextState = await undoTransformation(sessionId);
-            props.onStateUpdated(nextState);
-        } catch (err) {
-            console.error("Undo failed:", err);
-        } finally {
-            setBusy(false);
-        }
-    };
-
-    const handleRedo = async () => {
-        if (!sessionId || !props.canRedo || busy) return;
-        setBusy(true);
-        try {
-            const nextState = await redoTransformation(sessionId);
-            props.onStateUpdated(nextState);
-        } catch (err) {
-            console.error("Redo failed:", err);
-        } finally {
-            setBusy(false);
-        }
-    };
-
-    const handleReset = async () => {
-        if (!sessionId || busy) return;
-        setBusy(true);
-        try {
-            const nextState = await resetSession(sessionId);
-            props.onStateUpdated(nextState);
-        } catch (err) {
-            console.error("Reset failed:", err);
-        } finally {
-            setBusy(false);
-        }
-    };
+    // Global Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z shortcuts in Visualizer Mode
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (props.editorMode.isActive) return;
+            const tag = (e.target as HTMLElement | null)?.tagName;
+            if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+            if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+                const k = e.key.toLowerCase();
+                if (k === "z" && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleUndo();
+                } else if (k === "y" || (k === "z" && e.shiftKey)) {
+                    e.preventDefault();
+                    void handleRedo();
+                }
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [props.editorMode.isActive, handleUndo, handleRedo]);
 
     const encodedId = encodeURIComponent(sessionId ?? "");
     const metrics = props.metrics;
@@ -142,6 +183,7 @@ export default function MenuBar(props: MenuBarProps) {
 
     return (
         <header style={props.style}>
+            {/* Row 1: Identity + Mode Switch + Live Telemetry */}
             <div
                 style={{
                     display: "flex",
@@ -149,17 +191,17 @@ export default function MenuBar(props: MenuBarProps) {
                     justifyContent: "space-between",
                     flexWrap: "wrap",
                     gap: "10px",
-                    marginBottom: "8px",
+                    marginBottom: "10px",
                 }}
             >
-                <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
                     <Link
                         to="/"
                         style={{
                             color: "#d3adf7",
                             textDecoration: "none",
                             fontWeight: 700,
-                            fontSize: "14px",
+                            fontSize: "12px",
                             border: "1px solid #533b6e",
                             padding: "4px 10px",
                             borderRadius: "6px",
@@ -168,9 +210,55 @@ export default function MenuBar(props: MenuBarProps) {
                     >
                         ← Home
                     </Link>
-                    <h1 style={{ fontSize: "18px", margin: 0 }}>
+
+                    <h1 style={{ fontSize: "16px", fontWeight: 700, margin: 0, color: "#ffffff" }}>
                         {props.sessionName || sessionId || "ONNX-Flow Explorer"}
                     </h1>
+
+                    {/* Distinctive Segmented Mode Switcher */}
+                    <div
+                        role="group"
+                        aria-label="Workspace Mode"
+                        style={{
+                            display: "inline-flex",
+                            background: "#131218",
+                            border: "1px solid #494557",
+                            borderRadius: "8px",
+                            padding: "2px",
+                            gap: "2px",
+                        }}
+                    >
+                        <button
+                            type="button"
+                            onClick={() => props.editorMode.setMode(false)}
+                            style={{
+                                padding: "3px 10px",
+                                fontSize: "12px",
+                                fontWeight: !props.editorMode.isActive ? 700 : 500,
+                                borderRadius: "6px",
+                                border: "none",
+                                background: !props.editorMode.isActive ? "#2563eb" : "transparent",
+                                color: !props.editorMode.isActive ? "#ffffff" : "#9f9da7",
+                            }}
+                        >
+                            Visualizer
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => props.editorMode.setMode(true)}
+                            style={{
+                                padding: "3px 10px",
+                                fontSize: "12px",
+                                fontWeight: props.editorMode.isActive ? 700 : 500,
+                                borderRadius: "6px",
+                                border: "none",
+                                background: props.editorMode.isActive ? "#d97706" : "transparent",
+                                color: props.editorMode.isActive ? "#ffffff" : "#9f9da7",
+                            }}
+                        >
+                            Editor
+                        </button>
+                    </div>
                 </div>
 
                 {metrics && (
@@ -178,27 +266,27 @@ export default function MenuBar(props: MenuBarProps) {
                         <span style={pillStyle}>Ops: {metrics.totalOps}</span>
                         <span style={pillStyle}>Loops: {metrics.loopCount}</span>
                         {ls && ls.tile > 0 && (
-                            <span style={{ ...pillStyle, borderColor: "#b37feb", color: "#d3adf7" }}>
+                            <span style={{ ...pillStyle, borderColor: "#8b5cf6", color: "#ddd6fe" }}>
                                 tile: {ls.tile} ({ls.tileKernels} kernels)
                             </span>
                         )}
                         {ls && ls.vector > 0 && (
-                            <span style={{ ...pillStyle, borderColor: "#5cdbd3", color: "#87e8de" }}>
+                            <span style={{ ...pillStyle, borderColor: "#14b8a6", color: "#99f6e4" }}>
                                 vec: {ls.vector}
                             </span>
                         )}
                         {ls && ls.scalar > 0 && (
-                            <span style={{ ...pillStyle, borderColor: "#ffd666", color: "#ffe58f" }}>
+                            <span style={{ ...pillStyle, borderColor: "#f59e0b", color: "#fde68a" }}>
                                 scalar: {ls.scalar}
                             </span>
                         )}
                         {ls && ls.aguPointers > 0 && (
-                            <span style={{ ...pillStyle, borderColor: "#ff9c6e", color: "#ffbb96" }}>
+                            <span style={{ ...pillStyle, borderColor: "#f97316", color: "#fed7aa" }}>
                                 AGU: {ls.aguPointers}
                             </span>
                         )}
                         {ls && ls.nhwcOps + (ls.nhwcTensors ?? 0) > 0 && (
-                            <span style={{ ...pillStyle, borderColor: "#95de64", color: "#b7eb8f" }}>
+                            <span style={{ ...pillStyle, borderColor: "#22c55e", color: "#bbf7d0" }}>
                                 NHWC{ls.nhwcOps > 0 ? `: ${ls.nhwcOps}` : ""}
                             </span>
                         )}
@@ -217,9 +305,9 @@ export default function MenuBar(props: MenuBarProps) {
                                 }
                                 style={{
                                     ...pillStyle,
-                                    borderColor: verifyReport.passed ? "#52c41a" : "#ff4d4f",
-                                    backgroundColor: verifyReport.passed ? "#162b17" : "#32191c",
-                                    color: verifyReport.passed ? "#b7eb8f" : "#ff9c9e",
+                                    borderColor: verifyReport.passed ? "#22c55e" : "#ef4444",
+                                    backgroundColor: verifyReport.passed ? "#14532d" : "#7f1d1d",
+                                    color: verifyReport.passed ? "#dcfce7" : "#fee2e2",
                                 }}
                             >
                                 {verifyReport.passed
@@ -234,113 +322,278 @@ export default function MenuBar(props: MenuBarProps) {
                 )}
             </div>
 
-            <div className="button-group" style={{ flexWrap: "wrap", gap: "6px" }}>
-                <Dropdown setLayout={props.setLayout} />
-                <ThemeSelector setStylesheet={props.setStylesheet} />
-                <div style={{ display: "flex", alignItems: "center" }}>
-                    <ColorPicker
-                        value={props.nodeColor}
-                        onChange={(c) => props.setNodeColor?.(c)}
-                    />
-                </div>
+            {/* Row 2: Functionally Grouped Toolbar */}
+            <div
+                style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: "8px",
+                }}
+            >
+                <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                    {/* Group 1: Primary Workbench Actions */}
+                    <div style={groupBoxStyle}>
+                        <span style={groupLabelStyle}>
+                            {props.editorMode.isActive ? "Build" : "Analyze"}
+                        </span>
 
-                {!props.editorMode.isActive ? (
-                    <button
-                        onClick={async () => {
-                            const nextVisible = !props.panelVisibility.isVisible;
-                            props.panelVisibility.setVisibility(nextVisible);
-                            if (nextVisible && props.onRefreshOpportunities) {
-                                await props.onRefreshOpportunities();
-                            }
-                        }}
-                    >
-                        {props.panelVisibility.isVisible ? "Hide Compiler Panel" : "Compiler & Passes"}
-                    </button>
-                ) : (
-                    <>
-                        <button
-                            onClick={() =>
-                                props.panelVisibility.setVisibility(!props.panelVisibility.isVisible)
-                            }
-                        >
-                            &#9776; Node Editor
-                        </button>
-                        {props.onValidateGraph && (
-                            <button
-                                onClick={props.onValidateGraph}
-                                style={{ borderColor: "#40a9ff", backgroundColor: "#1a2b3b" }}
-                            >
-                                ✓ Validate
-                            </button>
+                        {!props.editorMode.isActive ? (
+                            <>
+                                {sessionId && (
+                                    <button
+                                        type="button"
+                                        disabled={verifying || busy}
+                                        onClick={() => void handleVerify()}
+                                        title="Run original vs current model in ONNX Runtime (WASM)"
+                                        style={{
+                                            background: "linear-gradient(135deg, #15803d, #166534)",
+                                            borderColor: "#22c55e",
+                                            color: "#ffffff",
+                                            fontWeight: 700,
+                                        }}
+                                    >
+                                        {verifying ? "Verifying..." : "✓ Verify (ORT)"}
+                                    </button>
+                                )}
+
+                                {props.compareMode && (
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            props.compareMode!.setMode(!props.compareMode!.isActive)
+                                        }
+                                        title="Toggle side-by-side Original vs Current graph comparison"
+                                        style={{
+                                            background: props.compareMode.isActive
+                                                ? "linear-gradient(135deg, #7c3aed, #5b21b6)"
+                                                : "#282238",
+                                            borderColor: props.compareMode.isActive
+                                                ? "#c4b5fd"
+                                                : "#6d28d9",
+                                            color: "#ffffff",
+                                            fontWeight: 600,
+                                        }}
+                                    >
+                                        {props.compareMode.isActive ? "⇄ Exit Compare" : "⇄ Compare"}
+                                    </button>
+                                )}
+
+                                <button
+                                    type="button"
+                                    onClick={async () => {
+                                        const nextVisible = !props.panelVisibility.isVisible;
+                                        props.panelVisibility.setVisibility(nextVisible);
+                                        if (nextVisible && props.onRefreshOpportunities) {
+                                            await props.onRefreshOpportunities();
+                                        }
+                                    }}
+                                    style={{
+                                        background: props.panelVisibility.isVisible
+                                            ? "#312e81"
+                                            : "#242538",
+                                        borderColor: props.panelVisibility.isVisible
+                                            ? "#818cf8"
+                                            : "#4f46e5",
+                                        color: "#ffffff",
+                                        fontWeight: 600,
+                                    }}
+                                >
+                                    {props.panelVisibility.isVisible
+                                        ? "◫ Hide Panel"
+                                        : "◫ Compiler"}
+                                </button>
+                            </>
+                        ) : (
+                            <>
+                                <button
+                                    type="button"
+                                    onClick={props.onCompileOnnxModel}
+                                    style={{
+                                        background: "linear-gradient(135deg, #15803d, #166534)",
+                                        borderColor: "#22c55e",
+                                        color: "#ffffff",
+                                        fontWeight: 700,
+                                    }}
+                                >
+                                    ▶ Compile ONNX
+                                </button>
+                                {props.onValidateGraph && (
+                                    <button
+                                        type="button"
+                                        onClick={props.onValidateGraph}
+                                        style={{
+                                            background: "linear-gradient(135deg, #0369a1, #075985)",
+                                            borderColor: "#38bdf8",
+                                            color: "#ffffff",
+                                            fontWeight: 600,
+                                        }}
+                                    >
+                                        ✓ Validate
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        props.panelVisibility.setVisibility(
+                                            !props.panelVisibility.isVisible,
+                                        )
+                                    }
+                                    style={{
+                                        background: props.panelVisibility.isVisible
+                                            ? "#312e81"
+                                            : "#242538",
+                                        borderColor: "#6366f1",
+                                        color: "#ffffff",
+                                        fontWeight: 600,
+                                    }}
+                                >
+                                    &#9776; Node Editor
+                                </button>
+                            </>
                         )}
-                        <button onClick={props.onCompileOnnxModel}>
-                            Compile ONNX Model
-                        </button>
-                    </>
-                )}
+                    </div>
 
-                {!props.editorMode.isActive && sessionId && (
-                    <>
-                        <button disabled={!props.canUndo || busy} onClick={handleUndo}>
-                            ↩ Undo
-                        </button>
-                        <button disabled={!props.canRedo || busy} onClick={handleRedo}>
-                            ↪ Redo
-                        </button>
-                        <button
-                            disabled={props.historyCount === 0 || busy}
-                            onClick={handleReset}
-                            title="Reset graph and history back to initial loaded model"
-                        >
-                            ↺ Reset
-                        </button>
-                        <button
-                            disabled={verifying || busy}
-                            onClick={() => void handleVerify()}
-                            title="Run original vs current model in ONNX Runtime (WASM) to verify numerical equivalence"
-                            style={{
-                                borderColor: "#52c41a",
-                                backgroundColor: "#1d2e20",
-                            }}
-                        >
-                            {verifying ? "Verifying..." : "✓ Verify (ORT)"}
-                        </button>
-                        {props.compareMode && (
+                    {/* Group 2: History Controls */}
+                    {!props.editorMode.isActive && sessionId && (
+                        <div style={groupBoxStyle}>
+                            <span style={groupLabelStyle}>History</span>
                             <button
-                                onClick={() =>
-                                    props.compareMode!.setMode(!props.compareMode!.isActive)
-                                }
-                                title="Toggle side-by-side Original vs Current graph comparison"
+                                type="button"
+                                disabled={!props.canUndo || busy}
+                                onClick={() => void handleUndo()}
+                                title="Undo last step (Ctrl+Z)"
+                            >
+                                ↩ Undo
+                            </button>
+                            <button
+                                type="button"
+                                disabled={!props.canRedo || busy}
+                                onClick={() => void handleRedo()}
+                                title="Redo step (Ctrl+Y)"
+                            >
+                                ↪ Redo
+                            </button>
+                            <button
+                                type="button"
+                                disabled={props.historyCount === 0 || busy}
+                                onClick={() => void handleReset()}
+                                title="Reset graph and history back to initial loaded model"
                                 style={{
-                                    borderColor: props.compareMode.isActive ? "#b37feb" : undefined,
-                                    backgroundColor: props.compareMode.isActive
-                                        ? "#432c61"
-                                        : undefined,
+                                    borderColor: props.historyCount > 0 ? "#b45309" : undefined,
                                 }}
                             >
-                                {props.compareMode.isActive ? "⇄ Exit Compare" : "⇄ Compare"}
+                                ↺ Reset
                             </button>
-                        )}
-                        <a href={`/api/sessions/${encodedId}/export/onnx`} download>
-                            &#10515; .onnx
-                        </a>
-                        <a href={`/api/sessions/${encodedId}/export/onnx-json`} download>
-                            &#10515; ONNX .json
-                        </a>
-                        <a href={`/api/sessions/${encodedId}/export/unified-json`} download>
-                            &#10515; Unified .json
-                        </a>
-                        <a href={`/api/sessions/${encodedId}/export/dot`} download>
-                            &#10515; .dot
-                        </a>
-                    </>
-                )}
+                        </div>
+                    )}
 
-                <button
-                    onClick={() => props.editorMode.setMode(!props.editorMode.isActive)}
-                >
-                    {!props.editorMode.isActive ? "Editor Mode" : "Visualizer Mode"}
-                </button>
+                    {/* Group 3: View & Styling Controls */}
+                    <div style={groupBoxStyle}>
+                        <span style={groupLabelStyle}>View</span>
+                        <Dropdown setLayout={props.setLayout} />
+                        <ThemeSelector setStylesheet={props.setStylesheet} />
+                        <ColorPicker
+                            value={props.nodeColor}
+                            onChange={(c) => props.setNodeColor?.(c)}
+                        />
+                    </div>
+                </div>
+
+                {/* Group 4: Consolidated Export Dropdown */}
+                {!props.editorMode.isActive && sessionId && (
+                    <div style={groupBoxStyle}>
+                        <DropdownMenu.Root>
+                            <DropdownMenu.Trigger asChild>
+                                <button
+                                    type="button"
+                                    style={{
+                                        background: "#1e293b",
+                                        borderColor: "#475569",
+                                        color: "#f8fafc",
+                                        fontWeight: 600,
+                                    }}
+                                >
+                                    &#10515; Export ▾
+                                </button>
+                            </DropdownMenu.Trigger>
+                            <DropdownMenu.Portal>
+                                <DropdownMenu.Content
+                                    className="DropdownMenuContent"
+                                    sideOffset={6}
+                                    align="end"
+                                    style={{ minWidth: "185px", padding: "4px" }}
+                                >
+                                    <DropdownMenu.Item asChild>
+                                        <a
+                                            className="DropdownMenuItem"
+                                            style={{
+                                                display: "block",
+                                                width: "100%",
+                                                border: "none",
+                                                background: "transparent",
+                                                fontSize: "13px",
+                                            }}
+                                            href={`/api/sessions/${encodedId}/export/onnx`}
+                                            download
+                                        >
+                                            &#10515; Binary Model (.onnx)
+                                        </a>
+                                    </DropdownMenu.Item>
+                                    <DropdownMenu.Item asChild>
+                                        <a
+                                            className="DropdownMenuItem"
+                                            style={{
+                                                display: "block",
+                                                width: "100%",
+                                                border: "none",
+                                                background: "transparent",
+                                                fontSize: "13px",
+                                            }}
+                                            href={`/api/sessions/${encodedId}/export/onnx-json`}
+                                            download
+                                        >
+                                            &#10515; ONNX Proto (.json)
+                                        </a>
+                                    </DropdownMenu.Item>
+                                    <DropdownMenu.Item asChild>
+                                        <a
+                                            className="DropdownMenuItem"
+                                            style={{
+                                                display: "block",
+                                                width: "100%",
+                                                border: "none",
+                                                background: "transparent",
+                                                fontSize: "13px",
+                                            }}
+                                            href={`/api/sessions/${encodedId}/export/unified-json`}
+                                            download
+                                        >
+                                            &#10515; Unified Graph (.json)
+                                        </a>
+                                    </DropdownMenu.Item>
+                                    <DropdownMenu.Item asChild>
+                                        <a
+                                            className="DropdownMenuItem"
+                                            style={{
+                                                display: "block",
+                                                width: "100%",
+                                                border: "none",
+                                                background: "transparent",
+                                                fontSize: "13px",
+                                            }}
+                                            href={`/api/sessions/${encodedId}/export/dot`}
+                                            download
+                                        >
+                                            &#10515; Graphviz DOT (.dot)
+                                        </a>
+                                    </DropdownMenu.Item>
+                                </DropdownMenu.Content>
+                            </DropdownMenu.Portal>
+                        </DropdownMenu.Root>
+                    </div>
+                )}
             </div>
         </header>
     );

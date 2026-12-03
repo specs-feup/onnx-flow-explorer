@@ -195,6 +195,55 @@ export const SAMPLE_WORKLOADS: readonly SampleWorkloadDescriptor[] = [
             return g;
         },
     },
+    {
+        id: "sample:mlp-block",
+        name: "2-Layer MLP Block (Gemm → Relu → Gemm)",
+        description:
+            "Two dense Gemm layers with bias and Relu activation on [4, 8] → [4, 8] → [4, 4]. Showcases Gemm lowering, [4,4,4] matrix tiling, and SIMD activation fusion.",
+        tags: ["mlp", "gemm", "matrix-tile", "vector-loop"],
+        build: (): OnnxGraph.Class => {
+            const g = OnnxGraph.create();
+            const b = new GraphBuilder(g, "mlp");
+            const x = b.createTensor("X", DataType.FLOAT, [4, 8], "input");
+            const w1 = b.createConstant(
+                "W1",
+                makeTensorProto(
+                    DataType.FLOAT,
+                    [8, 8],
+                    Array.from({ length: 64 }, (_, i) => ((i % 9) - 4) * 0.08),
+                ),
+            );
+            const b1 = b.createConstant(
+                "B1",
+                makeTensorProto(
+                    DataType.FLOAT,
+                    [8],
+                    Array.from({ length: 8 }, (_, i) => (i - 3.5) * 0.05),
+                ),
+            );
+            const w2 = b.createConstant(
+                "W2",
+                makeTensorProto(
+                    DataType.FLOAT,
+                    [8, 4],
+                    Array.from({ length: 32 }, (_, i) => ((i % 7) - 3) * 0.1),
+                ),
+            );
+            const b2 = b.createConstant(
+                "B2",
+                makeTensorProto(DataType.FLOAT, [4], [0.05, -0.05, 0.1, -0.02]),
+            );
+            const [fc1] = b.createOp("Gemm", [x, w1, b1], { alpha: 1.0, beta: 1.0 }, [
+                { type: DataType.FLOAT, shape: [4, 8] },
+            ]);
+            const [act] = b.createOp("Relu", [fc1], {}, [{ type: DataType.FLOAT, shape: [4, 8] }]);
+            const [fc2] = b.createOp("Gemm", [act, w2, b2], { alpha: 1.0, beta: 1.0 }, [
+                { type: DataType.FLOAT, shape: [4, 4] },
+            ]);
+            if (fc2.is(TensorNode)) fc2.as(TensorNode).setType("output");
+            return g;
+        },
+    },
 ];
 
 export function findSampleWorkload(id: string): SampleWorkloadDescriptor | undefined {

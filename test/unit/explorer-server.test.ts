@@ -66,7 +66,7 @@ describe("ExplorerServer REST API", () => {
             "disk_model.json",
             "disk_model.onnx",
         ]);
-        expect(filesRes.samples.length).toBe(5);
+        expect(filesRes.samples.length).toBe(6);
 
         // Blank session
         const blankResp = await fetch(`${base}/api/sessions`, {

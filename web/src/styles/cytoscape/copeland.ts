@@ -5,6 +5,8 @@
  * and high-contrast blue accented edges.
  */
 
+import { getNodeLabel } from "./default.ts";
+
 const defaultStylesheet = [
 
   {
@@ -13,14 +15,11 @@ const defaultStylesheet = [
       name: "copeland"
     },
     style: {
-      "label": (ele:any) => {
-        return (
-          ele.data("onnxData")?.tensorType || ele.data("onnxData")?.opType || ele.data("onnxData")?.proto.dataType
-        );
-      },  
+      "label": getNodeLabel,
+      "text-wrap": "wrap",
       "text-valign": "center",
       color: "#ffffff",
-      "font-size": "12px",
+      "font-size": "11px",
 
       "outline-color": "#8ac7ff",
       "outline-width": "1px",
@@ -31,18 +30,17 @@ const defaultStylesheet = [
       "background-fill": "radial-gradient",
       "background-gradient-stop-colors": "#63b9db #3077c9 #13389c #13389c ",
       
-      //"shape": "star",
       "shape": (ele:any) => {
         if((ele.data("onnxData")?.kind == "OperationNode")){
-          return ("circle")
+          return ("ellipse")
         }else if ((ele.data("onnxData")?.kind == "TensorNode")){
           return ("pentagon")
         }else{
           return ("diamond")
         }
       },
-      width: "40px",
-      height: "40px",
+      width: "76px",
+      height: "44px",
     },
   },
   {

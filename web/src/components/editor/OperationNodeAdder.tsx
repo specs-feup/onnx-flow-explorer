@@ -54,13 +54,13 @@ export function getPattern(type: AttributeType): string | undefined {
         case AttributeType.UNDEFINED:
             return ".*";
         case AttributeType.FLOAT:
-            return "^-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?$";
+            return "^-?\\d+(\\.\\d+)?([eE][+\\-]?\\d+)?$";
         case AttributeType.INT:
             return "^-?\\d+$";
         case AttributeType.STRING:
             return "^[a-zA-Z0-9_\\-\\.\\/\\s]+$";
         case AttributeType.FLOATS:
-            return "^-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?(,-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?)*$";
+            return "^-?\\d+(\\.\\d+)?([eE][+\\-]?\\d+)?(,-?\\d+(\\.\\d+)?([eE][+\\-]?\\d+)?)*$";
         case AttributeType.INTS:
             return "^-?\\d+(,-?\\d+)*$";
         case AttributeType.STRINGS:

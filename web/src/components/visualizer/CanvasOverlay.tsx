@@ -5,7 +5,7 @@
  * (clicking an op type highlights all matching nodes on the canvas).
  */
 
-import { useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { CytoscapeData } from "@/types/Cytoscape.ts";
 import type { GraphMetrics } from "@/types/Onnx.ts";
 
@@ -29,16 +29,16 @@ interface SearchItem {
     opType?: string;
 }
 
-const LEGEND_ITEMS: Array<{ label: string; color: string }> = [
-    { label: "Loop [tile]", color: "#722ed1" },
-    { label: "Loop [vec]", color: "#137a7a" },
-    { label: "Loop [scalar]", color: "#a66f14" },
-    { label: "Op [NHWC]", color: "#2b6b3f" },
-    { label: "Operation", color: "#533b6e" },
-    { label: "Input", color: "#24557a" },
-    { label: "Output", color: "#236b52" },
-    { label: "Constant", color: "#4a4254" },
-    { label: "RegionArg", color: "#2b5863" },
+const LEGEND_ITEMS: Array<{ label: string; fill: string; border: string }> = [
+    { label: "Input", fill: "#DCFCE7", border: "#15803D" },
+    { label: "Output", fill: "#FEE2E2", border: "#B91C1C" },
+    { label: "Compute Op", fill: "#DBEAFE", border: "#1D4ED8" },
+    { label: "Data Movement", fill: "#EDE9FE", border: "#6D28D9" },
+    { label: "Loop / Control", fill: "#FEF3C7", border: "#B45309" },
+    { label: "Loop Region", fill: "#FFFBEB", border: "#D97706" },
+    { label: "RegionArg", fill: "#CCFBF1", border: "#0F766E" },
+    { label: "Constant", fill: "#F1F5F9", border: "#64748B" },
+    { label: "Intermediate", fill: "#F8FAFC", border: "#94A3B8" },
 ];
 
 const hudBtnStyle: CSSProperties = {
@@ -68,6 +68,24 @@ export default function CanvasOverlay({
     const [query, setQuery] = useState("");
     const [searchFocused, setSearchFocused] = useState(false);
     const [showLegend, setShowLegend] = useState(false);
+    const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+    // Ctrl+F / '/' focuses the Find Node box; Escape clears highlight
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            const tag = (e.target as HTMLElement | null)?.tagName;
+            const isTyping = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+            if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") || (!isTyping && e.key === "/")) {
+                e.preventDefault();
+                searchInputRef.current?.focus();
+                searchInputRef.current?.select();
+            } else if (e.key === "Escape" && !isTyping && highlightedNodeIds.length > 0) {
+                onClearHighlight();
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [highlightedNodeIds.length, onClearHighlight]);
 
     const searchableNodes = useMemo<SearchItem[]>(() => {
         const nodes = cytoscapeData?.elements?.nodes ?? [];
@@ -155,10 +173,11 @@ export default function CanvasOverlay({
                 >
                     <div style={{ position: "relative", width: "240px" }}>
                         <input
+                            ref={searchInputRef}
                             name="findNode"
                             type="text"
                             value={query}
-                            placeholder="Find node (ID or opType)..."
+                            placeholder="Find node (Ctrl+F)..."
                             onFocus={() => setSearchFocused(true)}
                             onBlur={() => setTimeout(() => setSearchFocused(false), 160)}
                             onChange={(e) => setQuery(e.target.value)}
@@ -339,11 +358,11 @@ export default function CanvasOverlay({
                                     >
                                         <span
                                             style={{
-                                                width: "10px",
-                                                height: "10px",
+                                                width: "11px",
+                                                height: "11px",
                                                 borderRadius: "3px",
-                                                backgroundColor: item.color,
-                                                border: "1px solid rgba(255,255,255,0.3)",
+                                                backgroundColor: item.fill,
+                                                border: `1.5px solid ${item.border}`,
                                                 flexShrink: 0,
                                             }}
                                         />
@@ -429,6 +448,25 @@ export default function CanvasOverlay({
                         Ops &amp; Legend
                     </button>
                 </div>
+            </div>
+
+            {/* Bottom-right: subtle interaction hint */}
+            <div
+                style={{
+                    position: "absolute",
+                    bottom: "14px",
+                    right: "16px",
+                    zIndex: 1100,
+                    pointerEvents: "none",
+                    fontSize: "10px",
+                    color: "#64748B",
+                    background: "rgba(248, 250, 252, 0.82)",
+                    border: "1px solid rgba(148, 163, 184, 0.35)",
+                    borderRadius: "6px",
+                    padding: "3px 8px",
+                }}
+            >
+                Click node to inspect · Double-click Loop to expand/collapse · Ctrl+F to find
             </div>
         </>
     );

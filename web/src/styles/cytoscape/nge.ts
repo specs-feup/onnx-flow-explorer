@@ -4,6 +4,8 @@
  * Features vivid red, orange, and black contrasting color palettes with vee arrow pointers.
  */
 
+import { getNodeLabel } from "./default.ts";
+
 const defaultStylesheet = [
 
   {
@@ -12,14 +14,11 @@ const defaultStylesheet = [
       name: "nge"
     },
     style: {
-      "label": (ele:any) => {
-        return (
-          ele.data("onnxData")?.tensorType || ele.data("onnxData")?.opType || ele.data("onnxData")?.proto.dataType
-        );
-      },
+      "label": getNodeLabel,
+      "text-wrap": "wrap",
       "text-valign": "center",
       color: "#e07f00",
-      "font-size": "12px",
+      "font-size": "11px",
       "background-color": "#bd0000",
       "text-border-width": 2,
       "text-outline-width": 2,
@@ -27,18 +26,17 @@ const defaultStylesheet = [
       "outline-color": "#e07f00",
       "outline-width": "2px",
       "outline-style": "solid",
-      //"shape": "star",
       "shape": (ele:any) => {
         if((ele.data("onnxData")?.kind == "OperationNode")){
-          return ("circle")
+          return ("ellipse")
         }else if ((ele.data("onnxData")?.kind == "TensorNode")){
           return ("pentagon")
         }else{
           return ("diamond")
         }
       },
-      width: "40px",
-      height: "40px",
+      width: "76px",
+      height: "44px",
     },
   },
   {

@@ -668,6 +668,32 @@ function App() {
         saveGraphToSession(newData);
     };
 
+    const isDotCanvas =
+        !cytoscapeStylesheet || cytoscapeStylesheet === defaultStylesheet;
+    const canvasSurfaceStyle = isDotCanvas
+        ? {
+              backgroundColor: "#F8FAFC",
+              backgroundImage: "radial-gradient(#cbd5e1 1px, transparent 1px)",
+              backgroundSize: "18px 18px",
+          }
+        : {
+              backgroundColor: "#1d1b20",
+          };
+
+    // Escape closes active NodePopup / EdgePopup
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape") {
+                setSelectedNode(null);
+                setPopupPos(null);
+                setSelectedEdge(null);
+                setEdgePopupPos(null);
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, []);
+
     if (loadError) {
         return (
             <div
@@ -877,7 +903,7 @@ function App() {
                                 minHeight: 0,
                                 position: "relative",
                                 isolation: "isolate",
-                                backgroundColor: "#1d1b20",
+                                ...canvasSurfaceStyle,
                             }}
                             cytoscapeData={initialSnapshot?.graph ?? null}
                             layout={cytoscapeLayout}
@@ -950,7 +976,7 @@ function App() {
                                 minHeight: 0,
                                 position: "relative",
                                 isolation: "isolate",
-                                backgroundColor: "#1d1b20",
+                                ...canvasSurfaceStyle,
                             }}
                             cytoscapeData={cytoscapeData}
                             layout={cytoscapeLayout}

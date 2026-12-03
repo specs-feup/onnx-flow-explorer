@@ -26,20 +26,17 @@ export default function LayoutSelector({ setLayout }: LayoutSelectorProps) {
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
-        <button>Graph Layout</button>
+        <button type="button">Layout ▾</button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content className="DropdownMenuContent">
-        <DropdownMenu.Item className='DropdownMenuItem' onSelect={() => setLayout( {name:"fcose"})}>
-          Default (fcose)
-        </DropdownMenu.Item>
-        <DropdownMenu.Item className='DropdownMenuItem' onSelect={() => setLayout({name: "breadthfirst"})}>
-          BFS
-        </DropdownMenu.Item>
-        <DropdownMenu.Item className='DropdownMenuItem' onSelect={() => setLayout({name: "dagre", rankDir: "LR"})}>
-          Dagre (Left to Right)
+        <DropdownMenu.Item className='DropdownMenuItem' onSelect={() => setLayout({name: "dagre", rankDir: "LR", nodeSep: 36, rankSep: 64})}>
+          Dagre LR (Default)
         </DropdownMenu.Item>
         <DropdownMenu.Item className='DropdownMenuItem' onSelect={() => setLayout( {name: "dagre", rankDir: "TB"})}>
-          Dagre (Top to Bottom)
+          Dagre TB
+        </DropdownMenu.Item>
+        <DropdownMenu.Item className='DropdownMenuItem' onSelect={() => setLayout( {name:"fcose"})}>
+          fCoSE
         </DropdownMenu.Item>
         <DropdownMenu.Item className='DropdownMenuItem' onSelect={() => setLayout({name: "grid"})}>
           Grid

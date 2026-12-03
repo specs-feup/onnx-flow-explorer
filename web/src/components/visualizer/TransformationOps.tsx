@@ -7,7 +7,7 @@
  *   3. History — Session history timeline with selective step undo via HistoryManager.
  */
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useParams } from "react-router-dom";
 import {
     applyTransformation,
@@ -107,6 +107,17 @@ export default function TransformationOps({
     const [busy, setBusy] = useState(false);
     const [statusMsg, setStatusMsg] = useState<string | null>(null);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
+    const localActionInFlightRef = useRef(false);
+
+    // Clear stale sidebar status banners when MenuBar Undo / Redo / Reset mutates history externally
+    useEffect(() => {
+        if (localActionInFlightRef.current) {
+            localActionInFlightRef.current = false;
+            return;
+        }
+        setStatusMsg(null);
+        setErrorMsg(null);
+    }, [historyCount]);
 
     const [localConfig, setLocalConfig] = useState<ExplorerConfig>(() => ({
         targetProfile: "vector-dsp",
@@ -231,6 +242,7 @@ export default function TransformationOps({
     const handleRunPipeline = async () => {
         if (!sessionId || busy) return;
         setBusy(true);
+        localActionInFlightRef.current = true;
         setErrorMsg(null);
         setStatusMsg(null);
         try {
@@ -252,6 +264,7 @@ export default function TransformationOps({
     const handleRunSinglePass = async (passName: string) => {
         if (!sessionId || busy) return;
         setBusy(true);
+        localActionInFlightRef.current = true;
         setErrorMsg(null);
         setStatusMsg(null);
         try {
@@ -271,6 +284,7 @@ export default function TransformationOps({
     const handleApplyOpportunity = async (opp: TransformationOpportunity) => {
         if (!sessionId || busy) return;
         setBusy(true);
+        localActionInFlightRef.current = true;
         setErrorMsg(null);
         setStatusMsg(null);
         try {
@@ -288,6 +302,7 @@ export default function TransformationOps({
     const handleUndoStep = async (stepIndex: number) => {
         if (!sessionId || busy) return;
         setBusy(true);
+        localActionInFlightRef.current = true;
         setErrorMsg(null);
         setStatusMsg(null);
         try {

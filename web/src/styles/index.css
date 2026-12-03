@@ -24,12 +24,12 @@ body {
 button, a  {
   text-decoration: none;
   cursor: pointer;
-  font-size: 13px;
+  font-size: 12px;
   color: #fff;
   background-color: #2c2a30;
-  border-radius: 8px;
+  border-radius: 7px;
   border: 1px solid rgb(95, 92, 102);
-  padding: 6px 10px;
+  padding: 5px 9px;
 }
 button:disabled {
   opacity: 0.45;

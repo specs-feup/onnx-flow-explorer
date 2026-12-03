@@ -34,14 +34,14 @@ export default function ThemeSelector({
     return (
         <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
-                <button>Themes</button>
+                <button type="button">Theme ▾</button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Content className="DropdownMenuContent">
                 <DropdownMenu.Item
                     className="DropdownMenuItem"
                     onSelect={() => setStylesheet(defaultstylesheet)}
                 >
-                    default
+                    DOT / SVG (Default)
                 </DropdownMenu.Item>
                 <DropdownMenu.Item
                     className="DropdownMenuItem"

@@ -5,6 +5,8 @@
  * and triangle-cross edge arrows.
  */
 
+import { getNodeLabel } from "./default.ts";
+
 const valentines = [
 
     {
@@ -13,33 +15,27 @@ const valentines = [
             name: "valentines",
         },
         style: {
-            label: (ele: any) => {
-                return (
-                    ele.data("onnxData")?.tensorType ||
-                    ele.data("onnxData")?.opType ||
-                    ele.data("onnxData")?.proto.dataType
-                );
-            },
+            label: getNodeLabel,
+            "text-wrap": "wrap",
             "text-valign": "center",
             color: "#ffffff",
-            "font-size": "12px",
+            "font-size": "11px",
             "background-color": "#e94993",
 
             "outline-color": "#d3234f",
             "outline-width": "2px",
             "outline-style": "solid",
-            //"shape": "star",
             shape: (ele: any) => {
                 if (ele.data("onnxData")?.kind == "OperationNode") {
-                    return "circle";
+                    return "ellipse";
                 } else if (ele.data("onnxData")?.kind == "TensorNode") {
                     return "round-pentagon";
                 } else {
                     return "round-diamond";
                 }
             },
-            width: "40px",
-            height: "40px",
+            width: "76px",
+            height: "44px",
         },
     },
     {

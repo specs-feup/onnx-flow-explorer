@@ -282,20 +282,28 @@ const updateStyles = (
     cy: cytoscape.Core,
     { stylesheet, nodeColor, selectedNodeId, highlightedNodeIds = [], errorNodeIds = [] }: any,
 ) => {
+    const isDotDefault = !stylesheet || stylesheet === defaultStylesheet;
     cy.nodes().removeStyle("background-color");
+    cy.nodes().removeStyle("color");
     cy.nodes().removeStyle("border-color");
     cy.nodes().removeStyle("border-width");
-    if ((!stylesheet || stylesheet === defaultStylesheet) && nodeColor) {
+    if (isDotDefault && nodeColor) {
         cy.nodes().style("background-color", nodeColor);
+        const textContrast = chroma(nodeColor).luminance() > 0.45 ? "#0F172A" : "#FFFFFF";
+        cy.nodes().style("color", textContrast);
     }
     if (Array.isArray(highlightedNodeIds) && highlightedNodeIds.length > 0) {
         for (const nid of highlightedNodeIds) {
             const ele = cy.getElementById(nid);
             if (ele?.nonempty()) {
-                const baseColor = nodeColor || ele.style("background-color") || "#533b6e";
-                ele.style("background-color", chroma(baseColor).brighten(0.8).hex());
-                ele.style("border-color", "#40a9ff");
+                ele.style("border-color", "#0284C7");
                 ele.style("border-width", 4);
+                if (!isDotDefault) {
+                    const baseColor = nodeColor || ele.style("background-color") || "#533b6e";
+                    ele.style("background-color", chroma(baseColor).brighten(0.8).hex());
+                } else {
+                    ele.style("background-color", "#BAE6FD");
+                }
             }
         }
     }
@@ -303,8 +311,8 @@ const updateStyles = (
         for (const nid of errorNodeIds) {
             const ele = cy.getElementById(nid);
             if (ele?.nonempty()) {
-                ele.style("background-color", "#6e1c26");
-                ele.style("border-color", "#ff4d4f");
+                ele.style("background-color", isDotDefault ? "#FECACA" : "#6e1c26");
+                ele.style("border-color", "#DC2626");
                 ele.style("border-width", 4);
             }
         }
@@ -312,10 +320,12 @@ const updateStyles = (
     if (selectedNodeId) {
         const selected = cy.getElementById(selectedNodeId);
         if (selected?.nonempty()) {
-            const baseColor = nodeColor || selected.style("background-color") || "#533b6e";
-            selected.style("background-color", chroma(baseColor).brighten(1.2).hex());
-            selected.style("border-color", "#ffc400");
-            selected.style("border-width", 3);
+            selected.style("border-color", "#D97706");
+            selected.style("border-width", 3.5);
+            if (!isDotDefault) {
+                const baseColor = nodeColor || selected.style("background-color") || "#533b6e";
+                selected.style("background-color", chroma(baseColor).brighten(1.2).hex());
+            }
         }
     }
 };
@@ -555,6 +565,23 @@ export default function CytoscapeGraph({
         };
         cy.on("tap", "node", onNodeTap);
 
+        const onNodeDblTap = (e: any) => {
+            if (!e.target?.isNode?.() || !apiRef.current) return;
+            const ele = e.target;
+            if (apiRef.current.isExpandable(ele)) {
+                apiRef.current.expand(ele, { animate: false });
+                if (layout.name !== "elk") {
+                    cy.layout(layout).run();
+                }
+            } else if (apiRef.current.isCollapsible(ele)) {
+                apiRef.current.collapse(ele, { animate: false });
+                if (layout.name !== "elk") {
+                    cy.layout(layout).run();
+                }
+            }
+        };
+        cy.on("dbltap", "node", onNodeDblTap);
+
         const onEdgeTap = (e: any) => {
             if (!e.target?.isEdge?.() || !onEdgeSelected) return;
             const rect = containerRef.current?.getBoundingClientRect();
@@ -569,6 +596,7 @@ export default function CytoscapeGraph({
 
         return () => {
             cy.off("tap", "node", onNodeTap);
+            cy.off("dbltap", "node", onNodeDblTap);
             cy.off("tap", "edge", onEdgeTap);
             menus.forEach(m => m.destroy());
         };
