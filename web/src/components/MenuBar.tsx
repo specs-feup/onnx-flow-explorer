@@ -13,6 +13,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import Dropdown from "@/components/visualizer/LayoutSelector";
 import ColorPicker from "@/components/visualizer/ColorPicker.tsx";
 import ThemeSelector from "@/components/visualizer/ThemeSelector.tsx";
+import OrtResultModal from "@/components/visualizer/OrtResultModal.tsx";
 import {
     redoTransformation,
     resetSession,
@@ -51,6 +52,8 @@ interface MenuBarProps {
     };
     onCompileOnnxModel?: () => void;
     onValidateGraph?: () => void;
+    onAutoLayout?: () => void;
+    hasUncompiledEdits?: boolean;
 }
 
 const pillStyle: CSSProperties = {
@@ -91,9 +94,11 @@ export default function MenuBar(props: MenuBarProps) {
     const [busy, setBusy] = useState(false);
     const [verifying, setVerifying] = useState(false);
     const [verifyReport, setVerifyReport] = useState<VerificationReport | null>(null);
+    const [showOrtModal, setShowOrtModal] = useState(false);
 
     useEffect(() => {
         setVerifyReport(null);
+        setShowOrtModal(false);
     }, [props.historyCount, props.metrics?.totalOps, sessionId]);
 
     const handleUndo = useCallback(async () => {
@@ -135,22 +140,28 @@ export default function MenuBar(props: MenuBarProps) {
         }
     };
 
-    const handleVerify = async () => {
+    const handleVerify = async (seed?: number) => {
         if (!sessionId || verifying) return;
         setVerifying(true);
         try {
-            const report = await verifySessionEquivalence(sessionId);
+            const report = await verifySessionEquivalence(
+                sessionId,
+                seed !== undefined ? { seed } : undefined,
+            );
             setVerifyReport(report);
+            setShowOrtModal(true);
         } catch (err) {
             setVerifyReport({
                 passed: false,
                 durationMs: 0,
                 atol: 1e-4,
                 rtol: 1e-3,
+                seed: seed ?? 42,
                 inputShapes: {},
                 outputs: [],
                 error: err instanceof Error ? err.message : String(err),
             });
+            setShowOrtModal(true);
         } finally {
             setVerifying(false);
         }
@@ -263,6 +274,18 @@ export default function MenuBar(props: MenuBarProps) {
 
                 {metrics && (
                     <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                        {props.editorMode.isActive && props.hasUncompiledEdits && (
+                            <span
+                                style={{
+                                    ...pillStyle,
+                                    borderColor: "#f59e0b",
+                                    backgroundColor: "#451a03",
+                                    color: "#fde68a",
+                                }}
+                            >
+                                Uncompiled edits
+                            </span>
+                        )}
                         <span style={pillStyle}>Ops: {metrics.totalOps}</span>
                         <span style={pillStyle}>Loops: {metrics.loopCount}</span>
                         {ls && ls.tile > 0 && (
@@ -292,31 +315,25 @@ export default function MenuBar(props: MenuBarProps) {
                         )}
                         <span style={pillStyle}>Steps: {props.historyCount}</span>
                         {verifyReport && (
-                            <span
-                                title={
-                                    verifyReport.error
-                                        ? verifyReport.error
-                                        : verifyReport.outputs
-                                              .map(
-                                                  (o) =>
-                                                      `${o.name}: [${o.currentShape.join("×")}] maxDiff=${o.maxAbsDiff.toExponential(2)}`,
-                                              )
-                                              .join(" | ")
-                                }
+                            <button
+                                type="button"
+                                onClick={() => setShowOrtModal(true)}
+                                title="Click to inspect full ONNX Runtime input/output values and equivalence report"
                                 style={{
                                     ...pillStyle,
+                                    cursor: "pointer",
                                     borderColor: verifyReport.passed ? "#22c55e" : "#ef4444",
                                     backgroundColor: verifyReport.passed ? "#14532d" : "#7f1d1d",
                                     color: verifyReport.passed ? "#dcfce7" : "#fee2e2",
                                 }}
                             >
                                 {verifyReport.passed
-                                    ? `ORT PASS (maxDiff=${Math.max(
+                                    ? `ORT PASS · maxDiff=${Math.max(
                                           0,
                                           ...verifyReport.outputs.map((o) => o.maxAbsDiff),
-                                      ).toExponential(1)}, ${verifyReport.durationMs.toFixed(0)}ms)`
-                                    : `ORT FAIL${verifyReport.error ? `: ${verifyReport.error.slice(0, 48)}` : ""}`}
-                            </span>
+                                      ).toExponential(1)} (${verifyReport.durationMs.toFixed(0)}ms) ↗`
+                                    : `ORT FAIL ↗`}
+                            </button>
                         )}
                     </div>
                 )}
@@ -431,6 +448,42 @@ export default function MenuBar(props: MenuBarProps) {
                                         }}
                                     >
                                         ✓ Validate
+                                    </button>
+                                )}
+                                {sessionId && (
+                                    <button
+                                        type="button"
+                                        disabled={
+                                            verifying ||
+                                            busy ||
+                                            Boolean(props.hasUncompiledEdits) ||
+                                            (metrics?.totalOps ?? 0) === 0
+                                        }
+                                        onClick={() => void handleVerify()}
+                                        title={
+                                            props.hasUncompiledEdits
+                                                ? "Compile your edited graph first to run ONNX Runtime"
+                                                : (metrics?.totalOps ?? 0) === 0
+                                                  ? "Add and compile at least one operation to run ONNX Runtime"
+                                                  : "Run the compiled model in ONNX Runtime (WASM)"
+                                        }
+                                        style={{
+                                            background: "#1c3324",
+                                            borderColor: "#22c55e",
+                                            color: "#dcfce7",
+                                            fontWeight: 600,
+                                        }}
+                                    >
+                                        {verifying ? "Running ORT..." : "✓ Run ORT"}
+                                    </button>
+                                )}
+                                {props.onAutoLayout && (
+                                    <button
+                                        type="button"
+                                        onClick={props.onAutoLayout}
+                                        title="Re-run automatic graph layout in Editor Mode"
+                                    >
+                                        ⊞ Auto-Layout
                                     </button>
                                 )}
                                 <button
@@ -595,6 +648,14 @@ export default function MenuBar(props: MenuBarProps) {
                     </div>
                 )}
             </div>
+
+            <OrtResultModal
+                isOpen={showOrtModal}
+                report={verifyReport}
+                running={verifying}
+                onClose={() => setShowOrtModal(false)}
+                onRerun={(nextSeed) => void handleVerify(nextSeed)}
+            />
         </header>
     );
 }

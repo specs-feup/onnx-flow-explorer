@@ -193,7 +193,7 @@ export interface GraphMetrics {
 }
 
 export interface ExplorerConfig {
-    targetProfile?: "none" | "scalar-cgra" | "vector-dsp" | "matrix-npu";
+    targetProfile?: "none" | "scalar-cgra" | "vector-dsp" | "matrix-npu" | "custom";
     canonicalize: boolean;
     loopLowering: boolean;
     optimize: boolean;
@@ -214,6 +214,8 @@ export interface ExplorerConfig {
         dimOverrides?: Record<string, number>;
         inputShapes?: Record<string, number[]>;
     };
+    customNativePrimitives?: string[];
+    customNativeTensorOps?: string[];
 }
 
 export interface GraphInputSpec {
@@ -223,13 +225,24 @@ export interface GraphInputSpec {
     isDynamic: boolean;
 }
 
+export interface InputPreviewEntry {
+    shape: number[];
+    sample: number[];
+}
+
 export interface OutputVerificationEntry {
     name: string;
     originalName: string;
     shapeMatch: boolean;
     originalShape: number[];
     currentShape: number[];
+    elementCount?: number;
     maxAbsDiff: number;
+    minVal?: number;
+    maxVal?: number;
+    meanVal?: number;
+    sampleOriginal?: number[];
+    sampleCurrent?: number[];
     passed: boolean;
 }
 
@@ -238,7 +251,9 @@ export interface VerificationReport {
     durationMs: number;
     atol: number;
     rtol: number;
+    seed?: number;
     inputShapes: Record<string, number[]>;
+    inputPreviews?: Record<string, InputPreviewEntry>;
     outputs: OutputVerificationEntry[];
     error?: string;
 }
@@ -342,6 +357,8 @@ export interface TargetProfileSummary {
     preferredLayout?: string;
     vectorWidth?: number;
     matrixTile?: readonly [number, number, number];
+    nativePrimitives?: string[];
+    nativeTensorOps?: string[];
 }
 
 export interface SchemaCatalog {

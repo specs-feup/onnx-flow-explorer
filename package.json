@@ -49,6 +49,7 @@
         "lint:check": "eslint \"{src,test}/**/*.{ts,js}\"",
         "test": "vitest run",
         "test:unit": "vitest run test/unit",
+        "test:web": "vitest run web/src",
         "test:watch": "vitest",
         "test:coverage": "vitest run --coverage",
         "test:ci": "vitest run --coverage",

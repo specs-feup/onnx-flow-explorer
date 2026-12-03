@@ -47,6 +47,48 @@ function buildGraphFromScope(
         }
     }
 
+    // On the root graph, if the user created operations without explicitly marking any TensorNode
+    // as `tensorType: "output"`, automatically promote dangling sink intermediate tensors (tensors
+    // produced by an OperationNode with no outgoing consumers) to graph outputs so ORT execution
+    // and binary ONNX export succeed immediately on freshly authored graphs.
+    const autoPromotedOutputs = new Set<string>();
+    if (parentScopeIds.size === 0) {
+        const hasExplicitOutput = topLevelNodes.some(
+            (n) =>
+                n.data.onnxData?.kind === "TensorNode" && n.data.onnxData.tensorType === "output",
+        );
+        if (!hasExplicitOutput) {
+            const opIds = new Set<string>();
+            const consumedIds = new Set<string>();
+            for (const n of topLevelNodes) {
+                if (n.data.onnxData?.kind === "OperationNode") {
+                    opIds.add(n.data.id);
+                    for (const inp of n.data.onnxData.inputs) {
+                        if (inp.length > 0) consumedIds.add(inp);
+                    }
+                }
+            }
+            const producedByOpIds = new Set<string>();
+            for (const e of edges) {
+                if (e.data.isCrossGraph) continue;
+                consumedIds.add(e.data.source);
+                if (opIds.has(e.data.source)) {
+                    producedByOpIds.add(e.data.target);
+                }
+            }
+            for (const n of topLevelNodes) {
+                if (
+                    n.data.onnxData?.kind === "TensorNode" &&
+                    n.data.onnxData.tensorType === "intermediate" &&
+                    producedByOpIds.has(n.data.id) &&
+                    !consumedIds.has(n.data.id)
+                ) {
+                    autoPromotedOutputs.add(n.data.id);
+                }
+            }
+        }
+    }
+
     // Pass 1: Create all local nodes (TensorNode, ConstantNode, RegionArgumentNode, OperationNode)
     for (const node of topLevelNodes) {
         const id = node.data.id;
@@ -57,13 +99,16 @@ function buildGraphFromScope(
         if (onnxData === undefined) continue;
 
         if (onnxData.kind === "TensorNode") {
+            const effectiveTensorType = autoPromotedOutputs.has(id)
+                ? "output"
+                : onnxData.tensorType;
             graph
                 .addNode(id)
                 .init(
                     new TensorNode.Builder(
                         onnxData.literalType,
                         onnxData.shape as KnownShape,
-                        onnxData.tensorType,
+                        effectiveTensorType,
                         undefined,
                         (onnxData.metadata ?? {}) as AttributeMap,
                     ),

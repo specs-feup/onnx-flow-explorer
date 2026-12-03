@@ -2,7 +2,8 @@
  * @file App.tsx
  * @description Main application workspace for ONNX-Flow Explorer: interactive Cytoscape
  * visualization, compiler pipeline / pass execution, step-by-step opportunities, history/lineage,
- * and interactive node/edge editing with backend validation & compilation.
+ * Before/After Compare split view, and refactored interactive Editor Mode with position preservation
+ * and backend validation/compilation.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -28,15 +29,21 @@ import {
     validateEditedGraph,
     type TransformationOpportunity,
 } from "@/api/api.ts";
-import {
-    AttributeType,
-    type ExplorerGraphState,
-    type ExplorerSnapshot,
-    type ValidationReport,
+import type {
+    ExplorerGraphState,
+    ExplorerSnapshot,
+    ValidationReport,
 } from "@/types/Onnx.ts";
 import "@/styles/App.css";
 import defaultStylesheet from "@/styles/cytoscape/default.ts";
 import { valueNodeExtractor } from "@/utils/ValueNodeExtractor.ts";
+import {
+    deleteEdgeFromGraph,
+    deleteNodeCascading,
+    mergePreservedPositions,
+    upsertNodeInGraph,
+    type EditorNodePayload,
+} from "@/utils/EditorGraphOps.ts";
 
 function App() {
     const { sessionId } = useParams();
@@ -53,8 +60,7 @@ function App() {
         }
     };
 
-    const [cytoscapeStylesheet, setCytoscapeStylesheet] =
-        useState<any>(defaultStylesheet);
+    const [cytoscapeStylesheet, setCytoscapeStylesheet] = useState<any>(defaultStylesheet);
     const [isSidePanelVisible, setSidePanelVisibility] = useState(true);
     const [sessionState, setSessionState] = useState<ExplorerGraphState | null>(null);
     const [cytoscapeData, setCytoscapeData] = useState<CytoscapeData | null>(null);
@@ -77,13 +83,16 @@ function App() {
     const [newNodePos, setNewNodePos] = useState<{ x: number; y: number } | null>(null);
     const [nodeToEdit, setNodeToEdit] = useState<any | null>(null);
     const [isRestoreModalOpen, setRestoreModalOpen] = useState(false);
-    const [compileResult, setCompileResult] = useState<{ success: boolean; message: string } | null>(null);
+    const [compileResult, setCompileResult] = useState<{ success: boolean; message: string } | null>(
+        null,
+    );
     const [isCompileModalOpen, setCompileModalOpen] = useState(false);
     const [highlightedNodeIds, setHighlightedNodeIds] = useState<string[]>([]);
     const [focusRequest, setFocusRequest] = useState<{ nodeId: string; seq: number } | null>(null);
     const [compareMode, setCompareMode] = useState(false);
     const [initialSnapshot, setInitialSnapshot] = useState<ExplorerSnapshot | null>(null);
     const [validationReport, setValidationReport] = useState<ValidationReport | null>(null);
+    const [hasUncompiledEdits, setHasUncompiledEdits] = useState(false);
     const canvasActionsRef = useRef<CanvasActionsHandle | null>(null);
 
     const errorNodeIds = useMemo(
@@ -108,16 +117,23 @@ function App() {
         setFocusRequest((prev) => ({ nodeId, seq: (prev?.seq ?? 0) + 1 }));
     }, []);
 
-    const applySessionState = useCallback((state: ExplorerGraphState) => {
-        setSessionState((prev) => ({
-            ...state,
-            name: state.name ?? prev?.name,
-        }));
-        const formatted = regionsToCompoundNodes(state.graph);
-        setOriginalGraph(formatted);
-        setCytoscapeData(formatted);
-        setHighlightedNodeIds([]);
-    }, []);
+    const applySessionState = useCallback(
+        (state: ExplorerGraphState, preservePositions?: Record<string, { x: number; y: number }>) => {
+            setSessionState((prev) => ({
+                ...state,
+                name: state.name ?? prev?.name,
+            }));
+            const flattened = regionsToCompoundNodes(state.graph);
+            const positioned = preservePositions
+                ? mergePreservedPositions(flattened, preservePositions)
+                : flattened;
+            setOriginalGraph(positioned);
+            setCytoscapeData(positioned);
+            setHighlightedNodeIds([]);
+            setHasUncompiledEdits(false);
+        },
+        [],
+    );
 
     const refreshOpportunities = useCallback(async () => {
         if (!sessionId) return;
@@ -171,6 +187,20 @@ function App() {
         };
     }, [sessionId]);
 
+    /** Escape closes active NodePopup / EdgePopup. */
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape") {
+                setSelectedNode(null);
+                setPopupPos(null);
+                setSelectedEdge(null);
+                setEdgePopupPos(null);
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, []);
+
     const handleToggleCompareMode = async (activate: boolean) => {
         setCompareMode(activate);
         if (activate && sessionId && !initialSnapshot) {
@@ -206,6 +236,8 @@ function App() {
 
     const handleCompileModel = async () => {
         if (!cytoscapeData || !sessionId) return;
+        // Preserve live canvas coordinates across compilation so nodes never pile up at (0, 0)
+        const livePositions = canvasActionsRef.current?.getNodePositions() ?? {};
         try {
             const res = await compileOnnxModel(sessionId, cytoscapeData);
             if (res.success && res.state) {
@@ -213,7 +245,7 @@ function App() {
                 sessionStorage.removeItem(PENDING_RESTORE_KEY);
                 setValidationReport(null);
                 setInitialSnapshot(null);
-                applySessionState(res.state);
+                applySessionState(res.state, livePositions);
                 await refreshOpportunities();
                 setCompileResult({
                     success: true,
@@ -236,6 +268,8 @@ function App() {
 
     const handleToggleEditorMode = (activate: boolean) => {
         setValidationReport(null);
+        setSelectedNode(null);
+        setPopupPos(null);
         if (activate) {
             setCompareMode(false);
             const hasPending = sessionStorage.getItem(PENDING_RESTORE_KEY) === "true";
@@ -244,8 +278,17 @@ function App() {
                 setRestoreModalOpen(true);
                 return;
             }
-        } else if (originalGraph) {
-            setCytoscapeData(originalGraph);
+            // Capture current Dagre/Visualizer node coordinates so Editor Mode opens with clean positions
+            const livePositions = canvasActionsRef.current?.getNodePositions();
+            if (cytoscapeData && livePositions && Object.keys(livePositions).length > 0) {
+                setCytoscapeData(mergePreservedPositions(cytoscapeData, livePositions));
+            }
+        } else {
+            setNodeToEdit(null);
+            setHasUncompiledEdits(false);
+            if (originalGraph) {
+                setCytoscapeData(originalGraph);
+            }
         }
         setEditorMode(activate);
     };
@@ -256,6 +299,7 @@ function App() {
             try {
                 setCytoscapeData(JSON.parse(savedDataStr));
                 sessionStorage.setItem(PENDING_RESTORE_KEY, "true");
+                setHasUncompiledEdits(true);
             } catch (e) {
                 console.error("Error parsing saved graph data:", e);
             }
@@ -267,409 +311,69 @@ function App() {
     const handleDiscardChanges = () => {
         sessionStorage.removeItem(SAVED_GRAPH_KEY);
         sessionStorage.removeItem(PENDING_RESTORE_KEY);
+        setHasUncompiledEdits(false);
+        const livePositions = canvasActionsRef.current?.getNodePositions();
+        if (cytoscapeData && livePositions && Object.keys(livePositions).length > 0) {
+            setCytoscapeData(mergePreservedPositions(cytoscapeData, livePositions));
+        }
         setRestoreModalOpen(false);
         setEditorMode(true);
     };
 
-    const getDescendantNodeIds = (parentIds: Set<string>, allNodes: any[]): Set<string> => {
-        const toDelete = new Set<string>(parentIds);
-        let added = true;
-        while (added) {
-            added = false;
-            for (const n of allNodes) {
-                if (n.data?.parent && toDelete.has(n.data.parent) && !toDelete.has(n.data.id)) {
-                    toDelete.add(n.data.id);
-                    added = true;
-                }
-            }
-        }
-        return toDelete;
-    };
-
     const handleNodeDelete = (nodeId: string) => {
         if (!cytoscapeData) return;
-        const deletedNodeIds = getDescendantNodeIds(new Set([nodeId]), cytoscapeData.elements.nodes);
-        const updatedNodes = cytoscapeData.elements.nodes.filter(
-            (node: any) => !deletedNodeIds.has(node.data.id),
-        );
-        const updatedEdges = cytoscapeData.elements.edges.filter(
-            (edge: any) =>
-                !deletedNodeIds.has(edge.data.source) && !deletedNodeIds.has(edge.data.target),
-        );
-        const newData: CytoscapeData = {
-            ...cytoscapeData,
-            elements: { nodes: updatedNodes, edges: updatedEdges },
-        };
-        if (nodeToEdit && deletedNodeIds.has(nodeToEdit.id)) setNodeToEdit(null);
-        setCytoscapeData(newData);
-        saveGraphToSession(newData);
+        const livePositions = canvasActionsRef.current?.getNodePositions() ?? {};
+        const positioned = mergePreservedPositions(cytoscapeData, livePositions);
+        const { graph: nextGraph, deletedIds } = deleteNodeCascading(positioned, nodeId);
+        if (nodeToEdit && deletedIds.has(nodeToEdit.id)) setNodeToEdit(null);
+        if (selectedNode && deletedIds.has(selectedNode.id)) {
+            setSelectedNode(null);
+            setPopupPos(null);
+        }
+        setValidationReport(null);
+        setCytoscapeData(nextGraph);
+        setHasUncompiledEdits(true);
+        saveGraphToSession(nextGraph);
     };
 
     const handleEdgeDelete = (edgeId: string) => {
         if (!cytoscapeData) return;
-        const deletedEdge = cytoscapeData.elements.edges.find((e: any) => e.data.id === edgeId);
-        const updatedEdges = cytoscapeData.elements.edges.filter((e: any) => e.data.id !== edgeId);
-
-        let updatedNodes = cytoscapeData.elements.nodes;
-        if (deletedEdge) {
-            const targetId = (deletedEdge as any)?.data?.target;
-            const sourceId = (deletedEdge as any)?.data?.source;
-            if (targetId && sourceId) {
-                updatedNodes = updatedNodes.map((node: any) => {
-                    if (node.data.id === targetId && node.data.onnxData?.kind === "OperationNode") {
-                        const inputs = node.data.onnxData.inputs || [];
-                        return {
-                            ...node,
-                            data: {
-                                ...node.data,
-                                onnxData: {
-                                    ...node.data.onnxData,
-                                    inputs: inputs.filter((inp: string) => inp !== sourceId),
-                                },
-                            },
-                        };
-                    }
-                    return node;
-                });
-            }
-        }
-
-        const newData: CytoscapeData = {
-            ...cytoscapeData,
-            elements: { nodes: updatedNodes, edges: updatedEdges },
-        };
+        const livePositions = canvasActionsRef.current?.getNodePositions() ?? {};
+        const positioned = mergePreservedPositions(cytoscapeData, livePositions);
+        const nextGraph = deleteEdgeFromGraph(positioned, edgeId);
         if (selectedEdge && (selectedEdge.id === edgeId || selectedEdge.data?.id === edgeId)) {
             setSelectedEdge(null);
             setEdgePopupPos(null);
         }
-        setCytoscapeData(newData);
-        saveGraphToSession(newData);
+        setValidationReport(null);
+        setCytoscapeData(nextGraph);
+        setHasUncompiledEdits(true);
+        saveGraphToSession(nextGraph);
     };
 
-    const handleNodeSubmit = (nodePayload: any, pos: { x: number; y: number } | null) => {
+    const handleNodeSubmit = (nodePayload: EditorNodePayload, pos: { x: number; y: number } | null) => {
         if (!cytoscapeData) return;
-
-        let newData: CytoscapeData;
-
-        const buildRegionsAndParentMap = (
-            opType: string,
-            attributes: Record<string, any> | undefined,
-            targetLoopId: string,
-            existingNodes: any[],
-            existingEdges: any[],
-        ) => {
-            const regions: any[] = [];
-            const selectedNodesMap = new Map<string, number>();
-
-            if (!attributes) return { regions, selectedNodesMap };
-
-            const opDef = getCachedSchemas().ops.find((op) => op.opType === opType);
-            let regionIdx = 0;
-
-            const processGraphAttr = (val: any) => {
-                const nodeIds: string[] = Array.isArray(val)
-                    ? val.map((v: any) =>
-                          typeof v === "string"
-                              ? v
-                              : v?.value || v?.id || v?.data?.id || String(v),
-                      )
-                    : typeof val === "string" && val.length > 0
-                      ? val.split(",").map((s: string) => s.trim()).filter(Boolean)
-                      : val && typeof val === "object" && Array.isArray((val as any).elements?.nodes)
-                        ? (val as any).elements.nodes
-                              .map((n: any) => n.data?.id || n.id)
-                              .filter(Boolean)
-                        : [];
-
-                const selectedIdSet = new Set(nodeIds);
-                nodeIds.forEach((id) => selectedNodesMap.set(id, regionIdx));
-
-                const regionNodes =
-                    selectedIdSet.size > 0
-                        ? nodeIds
-                              .map((id) => existingNodes.find((n: any) => (n.data?.id || n.id) === id))
-                              .filter(Boolean)
-                              .map((node: any) => ({
-                                  ...JSON.parse(JSON.stringify(node)),
-                                  data: {
-                                      ...(node.data || {}),
-                                      parent: targetLoopId,
-                                      regionIndex: regionIdx,
-                                  },
-                              }))
-                        : [];
-
-                const regionEdges = existingEdges
-                    .filter(
-                        (e: any) =>
-                            selectedIdSet.has(e.data?.source) && selectedIdSet.has(e.data?.target),
-                    )
-                    .map((e: any) => ({
-                        ...JSON.parse(JSON.stringify(e)),
-                        data: { ...(e.data || {}) },
-                    }));
-
-                regions.push({ elements: { nodes: regionNodes, edges: regionEdges } });
-                regionIdx++;
-            };
-
-            if (opDef && opDef.attributes) {
-                Object.values(opDef.attributes).forEach((attr) => {
-                    if (attr.type === AttributeType.GRAPH || attr.type === AttributeType.GRAPHS) {
-                        processGraphAttr(attributes[attr.name]);
-                    }
-                });
-            } else {
-                Object.entries(attributes).forEach(([key, val]) => {
-                    if (key === "body" || key === "then_branch" || key === "else_branch") {
-                        processGraphAttr(val);
-                    }
-                });
-            }
-
-            return { regions, selectedNodesMap };
-        };
-
+        const livePositions = canvasActionsRef.current?.getNodePositions() ?? {};
+        const positioned = mergePreservedPositions(cytoscapeData, livePositions);
+        const nextGraph = upsertNodeInGraph(
+            positioned,
+            nodePayload,
+            pos,
+            nodeToEdit,
+            getCachedSchemas().ops,
+        );
         if (nodeToEdit) {
-            const originalId = nodeToEdit.id;
-            const newId = nodePayload.onnxData.id || originalId;
-            nodePayload.onnxData.id = newId;
-
-            let updatedRegions: any[] = nodePayload.onnxData.regions || [];
-            const selectedNodesMap = new Map<string, number>();
-
-            if (nodePayload.onnxData.kind === "OperationNode") {
-                const { regions, selectedNodesMap: sMap } = buildRegionsAndParentMap(
-                    nodePayload.onnxData.opType,
-                    nodePayload.onnxData.attributes,
-                    newId,
-                    cytoscapeData.elements.nodes,
-                    cytoscapeData.elements.edges,
-                );
-                if (regions.length > 0) updatedRegions = regions;
-                nodePayload.onnxData.regions = updatedRegions;
-                sMap.forEach((rIdx, nId) => selectedNodesMap.set(nId, rIdx));
-            }
-
-            const updatedNodes = cytoscapeData.elements.nodes.map((node: any) => {
-                if (node.data.id === originalId) {
-                    return {
-                        ...node,
-                        data: { ...node.data, id: newId, onnxData: nodePayload.onnxData },
-                    };
-                }
-                if (selectedNodesMap.has(node.data.id)) {
-                    return {
-                        ...node,
-                        data: {
-                            ...node.data,
-                            parent: newId,
-                            regionIndex: selectedNodesMap.get(node.data.id),
-                        },
-                    };
-                }
-                if (node.data.parent === originalId) {
-                    const nextData = { ...node.data };
-                    delete nextData.parent;
-                    delete nextData.regionIndex;
-                    return { ...node, data: nextData };
-                }
-                if (
-                    originalId !== newId &&
-                    node.data.onnxData?.kind === "OperationNode" &&
-                    Array.isArray(node.data.onnxData.inputs) &&
-                    node.data.onnxData.inputs.includes(originalId)
-                ) {
-                    return {
-                        ...node,
-                        data: {
-                            ...node.data,
-                            onnxData: {
-                                ...node.data.onnxData,
-                                inputs: node.data.onnxData.inputs.map((inp: string) =>
-                                    inp === originalId ? newId : inp,
-                                ),
-                            },
-                        },
-                    };
-                }
-                return node;
-            });
-
-            let updatedEdges = cytoscapeData.elements.edges.map((edge: any) => {
-                const newEdge: any = { ...edge, data: { ...edge.data } };
-                if (newEdge.data.source === originalId) newEdge.data.source = newId;
-                if (newEdge.data.target === originalId) newEdge.data.target = newId;
-                return newEdge;
-            });
-
-            if (nodePayload.onnxData.kind === "OperationNode") {
-                updatedEdges = updatedEdges.filter((edge: any) => edge.data.target !== newId);
-            }
-
-            const newEdges: any[] = [];
-            const newOutputNodes: any[] = [];
-            const newOutputEdges: any[] = [];
-
-            if (nodePayload.onnxData.kind === "OperationNode") {
-                for (const input of nodePayload.onnxData.inputs) {
-                    newEdges.push({
-                        data: { id: `${Math.random().toString(36)}`, source: input, target: newId },
-                        group: "edges",
-                    });
-                }
-
-                const schemaOutputs =
-                    nodePayload.schemaOutputs && nodePayload.schemaOutputs.length > 0
-                        ? nodePayload.schemaOutputs
-                        : [{ name: "output" }];
-                const existingOutgoingEdges = updatedEdges.filter(
-                    (e: any) => e.data.source === newId,
-                );
-                const basePos = nodeToEdit.position || { x: 0, y: 0 };
-
-                for (let i = existingOutgoingEdges.length; i < schemaOutputs.length; i++) {
-                    const outputDef = schemaOutputs[i];
-                    const randomOutputId = `output_${newId}_${outputDef.name || "val"}_${Math.random().toString(36).slice(2, 8)}`;
-                    newOutputNodes.push({
-                        data: {
-                            id: randomOutputId,
-                            onnxData: {
-                                id: randomOutputId,
-                                kind: "TensorNode",
-                                tensorType: "intermediate",
-                                literalType: 0,
-                                shape: [],
-                                metadata: {},
-                            },
-                        },
-                        position: { x: basePos.x + 180, y: basePos.y + i * 60 },
-                        group: "nodes",
-                    });
-                    newOutputEdges.push({
-                        data: {
-                            id: `${Math.random().toString(36)}`,
-                            source: newId,
-                            target: randomOutputId,
-                        },
-                        group: "edges",
-                    });
-                }
-            }
-
-            newData = {
-                ...cytoscapeData,
-                elements: {
-                    nodes: [...updatedNodes, ...newOutputNodes],
-                    edges: [...updatedEdges, ...newEdges, ...newOutputEdges],
-                },
-            };
             setNodeToEdit(null);
         } else {
-            const positionToUse = pos || { x: 0, y: 0 };
-            const newId =
-                !nodePayload.label
-                    ? nodePayload.onnxData.id || `node_${Math.random().toString(36).slice(2, 10)}`
-                    : nodePayload.label;
-            nodePayload.onnxData.id = newId;
-
-            let constructedRegions: any[] = nodePayload.onnxData.regions || [];
-            const selectedNodesMap = new Map<string, number>();
-
-            if (nodePayload.onnxData.kind === "OperationNode") {
-                const { regions, selectedNodesMap: sMap } = buildRegionsAndParentMap(
-                    nodePayload.onnxData.opType,
-                    nodePayload.onnxData.attributes,
-                    newId,
-                    cytoscapeData.elements.nodes,
-                    cytoscapeData.elements.edges,
-                );
-                if (regions.length > 0) constructedRegions = regions;
-                nodePayload.onnxData.regions = constructedRegions;
-                sMap.forEach((rIdx, nId) => selectedNodesMap.set(nId, rIdx));
-            }
-
-            const newNode = {
-                data: { id: newId, onnxData: nodePayload.onnxData },
-                position: positionToUse,
-                group: "nodes",
-            };
-
-            const updatedExistingNodes = cytoscapeData.elements.nodes.map((node: any) => {
-                if (selectedNodesMap.has(node.data.id)) {
-                    return {
-                        ...node,
-                        data: {
-                            ...node.data,
-                            parent: newId,
-                            regionIndex: selectedNodesMap.get(node.data.id),
-                        },
-                    };
-                }
-                return node;
-            });
-
-            const newEdges: any[] = [];
-            const newOutputNodes: any[] = [];
-            const newOutputEdges: any[] = [];
-
-            if (nodePayload.onnxData.kind === "OperationNode") {
-                for (const input of nodePayload.onnxData.inputs) {
-                    newEdges.push({
-                        data: { id: `${Math.random().toString(36)}`, source: input, target: newId },
-                        group: "edges",
-                    });
-                }
-
-                const schemaOutputs =
-                    nodePayload.schemaOutputs && nodePayload.schemaOutputs.length > 0
-                        ? nodePayload.schemaOutputs
-                        : [{ name: "output" }];
-
-                schemaOutputs.forEach((outputDef: any, idx: number) => {
-                    const randomOutputId = `output_${newId}_${outputDef.name || "val"}_${Math.random().toString(36).slice(2, 8)}`;
-                    newOutputNodes.push({
-                        data: {
-                            id: randomOutputId,
-                            onnxData: {
-                                id: randomOutputId,
-                                kind: "TensorNode",
-                                tensorType: "intermediate",
-                                literalType: 0,
-                                shape: [],
-                                metadata: {},
-                            },
-                        },
-                        position: { x: positionToUse.x + 180, y: positionToUse.y + idx * 60 },
-                        group: "nodes",
-                    });
-                    newOutputEdges.push({
-                        data: {
-                            id: `${Math.random().toString(36)}`,
-                            source: newId,
-                            target: randomOutputId,
-                        },
-                        group: "edges",
-                    });
-                });
-            }
-
-            newData = {
-                ...cytoscapeData,
-                elements: {
-                    edges: [...cytoscapeData.elements.edges, ...newEdges, ...newOutputEdges],
-                    nodes: [...updatedExistingNodes, newNode, ...newOutputNodes],
-                },
-            };
             setNewNodePos(null);
         }
-
-        setCytoscapeData(newData);
-        saveGraphToSession(newData);
+        setValidationReport(null);
+        setCytoscapeData(nextGraph);
+        setHasUncompiledEdits(true);
+        saveGraphToSession(nextGraph);
     };
 
-    const isDotCanvas =
-        !cytoscapeStylesheet || cytoscapeStylesheet === defaultStylesheet;
+    const isDotCanvas = !cytoscapeStylesheet || cytoscapeStylesheet === defaultStylesheet;
     const canvasSurfaceStyle = isDotCanvas
         ? {
               backgroundColor: "#F8FAFC",
@@ -679,20 +383,6 @@ function App() {
         : {
               backgroundColor: "#1d1b20",
           };
-
-    // Escape closes active NodePopup / EdgePopup
-    useEffect(() => {
-        const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key === "Escape") {
-                setSelectedNode(null);
-                setPopupPos(null);
-                setSelectedEdge(null);
-                setEdgePopupPos(null);
-            }
-        };
-        window.addEventListener("keydown", onKeyDown);
-        return () => window.removeEventListener("keydown", onKeyDown);
-    }, []);
 
     if (loadError) {
         return (
@@ -756,7 +446,7 @@ function App() {
                 style={{
                     gridArea: "menubar",
                     color: "white",
-                    padding: "14px 20px",
+                    padding: "12px 18px",
                     background: "#1b1a21",
                     borderBottom: "1px solid #3a3745",
                 }}
@@ -788,7 +478,9 @@ function App() {
                     setMode: (active) => void handleToggleCompareMode(active),
                 }}
                 onValidateGraph={() => void handleValidateGraph()}
-                onCompileOnnxModel={handleCompileModel}
+                onCompileOnnxModel={() => void handleCompileModel()}
+                onAutoLayout={() => canvasActionsRef.current?.autoLayout()}
+                hasUncompiledEdits={hasUncompiledEdits}
             />
 
             {isSidePanelVisible && (
@@ -821,6 +513,15 @@ function App() {
                     }}
                     newNodePosition={newNodePos}
                     onCreateNode={handleNodeSubmit}
+                    onCancelEdit={() => setNodeToEdit(null)}
+                    onEditNode={(nodeData) => {
+                        setSelectedNode(null);
+                        setPopupPos(null);
+                        setNodeToEdit(nodeData);
+                        setSidePanelVisibility(true);
+                    }}
+                    onDeleteNode={handleNodeDelete}
+                    onFocusNode={handleFocusNode}
                     valueNodes={valueNodes}
                     graphNodes={cytoscapeData?.elements?.nodes || []}
                     nodeToEdit={nodeToEdit}
@@ -840,6 +541,16 @@ function App() {
                 nodeColor={nodeColor}
                 onHighlightNodes={handleHighlightNodes}
                 onFocusNode={handleFocusNode}
+                editorMode={editorMode}
+                onEditNode={(node) => {
+                    setSelectedNode(null);
+                    setPopupPos(null);
+                    setNodeToEdit(node);
+                    setSidePanelVisibility(true);
+                }}
+                onDeleteNode={(nid) => {
+                    handleNodeDelete(nid);
+                }}
             />
 
             <EdgePopup
@@ -1071,6 +782,7 @@ function App() {
                                             : `✕ Validation Failed (${validationReport.issues.length} issue${validationReport.issues.length === 1 ? "" : "s"})`}
                                     </strong>
                                     <button
+                                        type="button"
                                         onClick={() => setValidationReport(null)}
                                         style={{
                                             background: "transparent",
@@ -1099,6 +811,7 @@ function App() {
                                                 <span>{issue.message}</span>
                                                 {issue.nodeId && (
                                                     <button
+                                                        type="button"
                                                         onClick={() => handleFocusNode(issue.nodeId!)}
                                                         style={{
                                                             marginLeft: "6px",

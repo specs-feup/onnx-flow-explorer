@@ -33,9 +33,13 @@ describe("ModelVerifier & ORT Equivalence Endpoint", () => {
         expect(report.error).toBeUndefined();
         expect(report.passed).toBe(true);
         expect(report.inputShapes["mb_X"]).toEqual([1, 8, 3, 3]);
+        expect(report.inputPreviews["mb_X"].sample.length).toBeGreaterThan(0);
         expect(report.outputs.length).toBe(1);
         expect(report.outputs[0].shapeMatch).toBe(true);
         expect(report.outputs[0].currentShape).toEqual([1, 8, 3, 3]);
+        expect(report.outputs[0].elementCount).toBe(72);
+        expect(report.outputs[0].sampleCurrent.length).toBe(8);
+        expect(report.outputs[0].sampleOriginal.length).toBe(8);
         expect(report.outputs[0].maxAbsDiff).toBeLessThan(1e-4);
     }, 30000);
 

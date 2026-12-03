@@ -1,58 +1,45 @@
 /**
  * @file TensorNodeAdder.tsx
- * @description Sub-form component for configuring an ONNX TensorNode.
- * Manages tensor literal data type (FLOAT, INT32, etc.), shape dimensions
- * via DimensionBuilder, and tensor role category ('input', 'output', 'intermediate', etc.).
+ * @description Compact sub-form for configuring an ONNX TensorNode matching the Compiler sidebar.
  */
 
-import Select from "react-select";
+import type { CSSProperties } from "react";
 import { DimensionBuilder } from "./DimensionBuilder.tsx";
 import { DataType, dataTypeOptions, type Shape, type TensorKind } from "@/types/Onnx.ts";
-import { getReactSelectStyles } from "@/styles/ReactSelectStyle.ts";
 
-/**
- * Dropdown options for selecting the TensorKind category.
- */
-const tensorTypes = ["Input", "Output", "Intermediate", "Index", "Index_Aux"].map((e) => ({
-    value: e.toLowerCase(),
-    label: e,
-}));
+const TENSOR_KIND_OPTIONS: Array<{ value: TensorKind; label: string }> = [
+    { value: "input", label: "Input" },
+    { value: "output", label: "Output" },
+    { value: "intermediate", label: "Intermediate" },
+    { value: "index", label: "Index" },
+    { value: "index_aux", label: "Index Aux" },
+];
 
-/**
- * Properties for the TensorNodeAdder component.
- */
+const inputStyle = (hasError: boolean): CSSProperties => ({
+    background: hasError ? "#321d23" : "#19181f",
+    color: "#ffffff",
+    border: hasError ? "1px solid #ff4d4f" : "1px solid #5f5c66",
+    borderRadius: "5px",
+    padding: "4px 6px",
+    fontSize: "12px",
+    width: "100%",
+});
+
 interface TensorNodeAdderProps {
-    /** Optional custom styles for ReactSelect */
     reactSelectStyles?: any;
-    /** State setter for the tensor's literal DataType */
     setTensorDataType: (value: DataType) => void;
-    /** State setter for the tensor's Shape */
     setTensorShapeValue: (value: Shape) => void;
-    /** Current shape array of the tensor */
     tensorShapeValue: Shape;
-    /** Optional state setter for the TensorKind */
     setTensorKind?: (value: TensorKind) => void;
-    /** Current DataType value of the tensor */
     tensorDataType: DataType;
-    /** Current TensorKind category value */
     tensorKind?: TensorKind;
-    /** Flag to control visibility of the Tensor Kind selection field */
     showTensorKind?: boolean;
-    /** Flag indicating whether the entire form is disabled (e.g. inside an operation attribute) */
     disabled?: boolean;
-    /** Object containing form validation error messages keyed by field name */
     errors?: Record<string, string>;
+    idPrefix?: string;
 }
 
-/**
- * Form component for creating or editing an ONNX TensorNode.
- *
- * @param props - TensorNodeAdder properties
- * @returns JSX element containing tensor configuration inputs
- */
 export default function TensorNodeAdder({
-
-    reactSelectStyles,
     setTensorDataType,
     setTensorShapeValue,
     tensorShapeValue,
@@ -62,54 +49,84 @@ export default function TensorNodeAdder({
     showTensorKind = true,
     disabled = false,
     errors = {},
+    idPrefix = "tensor",
 }: TensorNodeAdderProps) {
-    const dataTypeSelectStyles = getReactSelectStyles(Boolean(errors.tensorDataType));
-    const tensorKindSelectStyles = getReactSelectStyles(Boolean(errors.tensorKind));
-
     return (
-        <div style={{ display: "flex", flexDirection: "column", gap: "6px", opacity: disabled ? 0.6 : 1, pointerEvents: disabled ? "none" : "auto" }}>
-            <label htmlFor="dataType">Literal Type:</label>
-            <Select
-                isDisabled={disabled}
-                isClearable
-                name="dataType"
-                styles={dataTypeSelectStyles}
-                options={dataTypeOptions}
-                onChange={(e: any) => setTensorDataType(e?.value ?? DataType.UNDEFINED)}
-                value={dataTypeOptions.find(opt => opt.value === tensorDataType) || null}
-            />
+        <div
+            style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "8px",
+                fontSize: "12px",
+                opacity: disabled ? 0.55 : 1,
+                pointerEvents: disabled ? "none" : "auto",
+            }}
+        >
+            <div
+                style={{
+                    display: "grid",
+                    gridTemplateColumns: showTensorKind && setTensorKind ? "1fr 1fr" : "1fr",
+                    gap: "6px",
+                }}
+            >
+                {showTensorKind && setTensorKind && (
+                    <label style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
+                        <span>Role *</span>
+                        <select
+                            id={`${idPrefix}_kind`}
+                            name={`${idPrefix}_kind`}
+                            disabled={disabled}
+                            style={inputStyle(Boolean(errors.tensorKind))}
+                            value={tensorKind ?? "input"}
+                            onChange={(e) => setTensorKind(e.target.value as TensorKind)}
+                        >
+                            {TENSOR_KIND_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                )}
+
+                <label style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
+                    <span>Data Type *</span>
+                    <select
+                        id={`${idPrefix}_dtype`}
+                        name={`${idPrefix}_dtype`}
+                        disabled={disabled}
+                        style={inputStyle(Boolean(errors.tensorDataType))}
+                        value={tensorDataType}
+                        onChange={(e) => setTensorDataType(Number(e.target.value) as DataType)}
+                    >
+                        {dataTypeOptions.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                            </option>
+                        ))}
+                    </select>
+                </label>
+            </div>
+
+            {errors.tensorKind && (
+                <span style={{ color: "#ff7875", fontSize: "11px" }}>{errors.tensorKind}</span>
+            )}
             {errors.tensorDataType && (
-                <span style={{ color: "#ff7875", fontSize: "12px", marginTop: "-2px" }}>{errors.tensorDataType}</span>
+                <span style={{ color: "#ff7875", fontSize: "11px" }}>{errors.tensorDataType}</span>
             )}
 
-            <label htmlFor="shape">Shape:</label>
-            <DimensionBuilder
-                value={tensorShapeValue || []}
-                onChange={setTensorShapeValue}
-                hasError={Boolean(errors.tensorShape)}
-            />
-            {errors.tensorShape && (
-                <span style={{ color: "#ff7875", fontSize: "12px", marginTop: "-2px" }}>{errors.tensorShape}</span>
-            )}
-
-            {showTensorKind && setTensorKind && (
-                <>
-                    <label htmlFor="tensorKind">Tensor Kind: *</label>
-                    <Select
-                        isDisabled={disabled}
-                        isClearable
-                        name="tensorKind"
-                        styles={tensorKindSelectStyles}
-                        options={tensorTypes}
-                        onChange={(e: any) => setTensorKind(e?.value ?? "intermediate")}
-                        value={tensorTypes.find(opt => opt.value === tensorKind) || null}
-                        defaultValue={tensorTypes[0]}
-                    />
-                    {errors.tensorKind && (
-                        <span style={{ color: "#ff7875", fontSize: "12px", marginTop: "-2px" }}>{errors.tensorKind}</span>
-                    )}
-                </>
-            )}
+            <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                <span>Shape</span>
+                <DimensionBuilder
+                    value={tensorShapeValue || []}
+                    onChange={setTensorShapeValue}
+                    hasError={Boolean(errors.tensorShape)}
+                    idPrefix={`${idPrefix}_dim`}
+                />
+                {errors.tensorShape && (
+                    <span style={{ color: "#ff7875", fontSize: "11px" }}>{errors.tensorShape}</span>
+                )}
+            </div>
         </div>
     );
 }

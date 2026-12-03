@@ -251,7 +251,26 @@ export default function Home() {
                             <div key={sample.id} className="model-card">
                                 <div>
                                     <div className="model-card-header">
-                                        <div className="model-card-icon">⚡</div>
+                                        <div className="model-card-icon" aria-hidden="true">
+                                            <svg
+                                                width="20"
+                                                height="20"
+                                                viewBox="0 0 24 24"
+                                                fill="none"
+                                                stroke="currentColor"
+                                                strokeWidth="2"
+                                                strokeLinecap="round"
+                                                strokeLinejoin="round"
+                                            >
+                                                <circle cx="5" cy="12" r="2.5" />
+                                                <circle cx="19" cy="6" r="2.5" />
+                                                <circle cx="19" cy="18" r="2.5" />
+                                                <circle cx="12" cy="12" r="2.5" />
+                                                <line x1="7.5" y1="12" x2="9.5" y2="12" />
+                                                <line x1="14.2" y1="10.7" x2="16.8" y2="7.3" />
+                                                <line x1="14.2" y1="13.3" x2="16.8" y2="16.7" />
+                                            </svg>
+                                        </div>
                                         <div className="model-card-info">
                                             <h3 className="model-card-name">{sample.name}</h3>
                                             <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>

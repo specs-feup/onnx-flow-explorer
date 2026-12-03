@@ -27,6 +27,10 @@ interface SidePanelProps {
     };
     newNodePosition?: { x: number; y: number } | null;
     onCreateNode?: (nodePayload: any, pos: { x: number; y: number } | null) => void;
+    onCancelEdit?: () => void;
+    onEditNode?: (nodeData: any) => void;
+    onDeleteNode?: (nodeId: string) => void;
+    onFocusNode?: (nodeId: string) => void;
     valueNodes: Array<unknown>;
     graphNodes?: Array<unknown>;
     nodeToEdit?: any;
@@ -40,6 +44,10 @@ export default function SidePanel(props: SidePanelProps) {
                     key={props.nodeToEdit ? props.nodeToEdit.id : "new-node"}
                     position={props.newNodePosition}
                     onSubmit={props.onCreateNode}
+                    onCancelEdit={props.onCancelEdit}
+                    onEditNode={props.onEditNode}
+                    onDeleteNode={props.onDeleteNode}
+                    onFocusNode={props.onFocusNode}
                     valueNodes={props.valueNodes}
                     graphNodes={props.graphNodes}
                     nodeToEdit={props.nodeToEdit}

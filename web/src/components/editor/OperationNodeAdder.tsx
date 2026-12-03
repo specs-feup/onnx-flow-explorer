@@ -1,11 +1,10 @@
 /**
  * @file OperationNodeAdder.tsx
- * @description Sub-form component for configuring an ONNX OperationNode.
- * Allows selecting standard ONNX operator schemas (StandardOps), binding input slots
- * to existing value nodes (with support for optional flags and variadic inputs),
- * configuring typed attributes (graph subgraphs, tensors, scalars, arrays), and validation feedback.
+ * @description Compact sub-form for configuring an ONNX OperationNode (schema selector,
+ * clean input bindings, and collapsible typed attributes) matching the Compiler sidebar.
  */
 
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import Select from "react-select";
 import {
     AttributeType,
@@ -16,24 +15,17 @@ import {
     type OpSchema,
 } from "@/types/Onnx.ts";
 import { fetchSchemas, getCachedSchemas } from "@/api/api.ts";
-import { useEffect, useMemo, useState } from "react";
 import TensorNodeAdder from "./TensorNodeAdder.tsx";
-import { getReactSelectStyles } from "@/styles/ReactSelectStyle.ts";
 
-/** Fallback operator schema used before `/api/schemas` resolves. */
 export const FALLBACK_OP_SCHEMA: OpSchema = {
-    opType: "Add",
+    opType: "Relu",
     domain: "",
     sinceVersion: 14,
-    inputs: [
-        { name: "A", typeConstraint: "T" },
-        { name: "B", typeConstraint: "T" },
-    ],
-    outputs: [{ name: "C", typeConstraint: "T" }],
+    inputs: [{ name: "X", typeConstraint: "T" }],
+    outputs: [{ name: "Y", typeConstraint: "T" }],
     attributes: {},
 };
 
-/** Returns sorted ONNX operator schema options from the backend schema catalog. */
 export function getOperationTypeOptions(ops?: OpSchema[]): Array<{ value: OpSchema; label: string }> {
     const source = ops && ops.length > 0 ? ops : getCachedSchemas().ops;
     const list = source.length > 0 ? source : [FALLBACK_OP_SCHEMA];
@@ -42,12 +34,6 @@ export function getOperationTypeOptions(ops?: OpSchema[]): Array<{ value: OpSche
         .sort((a, b) => a.label.localeCompare(b.label));
 }
 
-/**
- * Returns a regular expression validation pattern string corresponding to an AttributeType.
- *
- * @param type - The ONNX AttributeType enum value
- * @returns Regex pattern string for validating textual input, or undefined
- */
 export function getPattern(type: AttributeType): string | undefined {
     switch (type) {
         default:
@@ -68,41 +54,67 @@ export function getPattern(type: AttributeType): string | undefined {
     }
 }
 
-/**
- * Properties for the OperationNodeAdder component.
- */
+const compactSelectStyles = (hasError: boolean) => ({
+    control: (base: any, state: any) => ({
+        ...base,
+        minHeight: "30px",
+        fontSize: "12px",
+        backgroundColor: hasError ? "#321d23" : "#19181f",
+        borderColor: hasError ? "#ff4d4f" : state.isFocused ? "#8b5cf6" : "#5f5c66",
+        boxShadow: "none",
+        "&:hover": { borderColor: hasError ? "#ff4d4f" : "#8b5cf6" },
+    }),
+    valueContainer: (base: any) => ({ ...base, padding: "0 6px" }),
+    input: (base: any) => ({ ...base, color: "#ffffff", margin: 0, padding: 0 }),
+    singleValue: (base: any) => ({ ...base, color: "#ffffff" }),
+    placeholder: (base: any) => ({ ...base, color: "#8f8d99" }),
+    indicatorsContainer: (base: any) => ({ ...base, height: "28px" }),
+    menu: (base: any) => ({
+        ...base,
+        backgroundColor: "#1d1b24",
+        border: "1px solid #5f5c66",
+        fontSize: "12px",
+        zIndex: 40,
+    }),
+    option: (base: any, state: any) => ({
+        ...base,
+        padding: "5px 8px",
+        backgroundColor: state.isFocused ? "#3b2f52" : "transparent",
+        color: "#ffffff",
+    }),
+    multiValue: (base: any) => ({ ...base, backgroundColor: "#372c4a", borderRadius: "4px" }),
+    multiValueLabel: (base: any) => ({ ...base, color: "#ffffff", fontSize: "11px" }),
+    multiValueRemove: (base: any) => ({
+        ...base,
+        color: "#d3adf7",
+        ":hover": { backgroundColor: "#533b6e", color: "#fff" },
+    }),
+});
+
+const textInputStyle = (hasError: boolean): CSSProperties => ({
+    background: hasError ? "#321d23" : "#19181f",
+    color: "#ffffff",
+    border: hasError ? "1px solid #ff4d4f" : "1px solid #5f5c66",
+    borderRadius: "5px",
+    padding: "4px 6px",
+    fontSize: "12px",
+    width: "100%",
+});
+
 interface OperationNodeAdderProps {
-    /** Optional custom styles for ReactSelect */
     reactSelectStyles?: any;
-    /** State setter for the active ONNX operator schema */
     setOperationType: (value: OpSchema) => void;
-    /** State setter for the array of operation input node IDs */
     setOperationInputs: (value: string[]) => void;
-    /** State setter for the array of operation attribute values */
     setOperationAttributes: (value: AttributeValue[]) => void;
-    /** List of value nodes available for input binding */
     valueNodes: Array<unknown>;
-    /** Full list of graph nodes for GRAPH attribute sub-region selection */
     graphNodes?: Array<unknown>;
-    /** Currently selected ONNX operator schema */
     operationType: OpSchema;
-    /** Current input bindings array */
     operationInputs: string[];
-    /** Current attribute values array */
     operationAttributes: AttributeValue[];
-    /** Object containing form validation error messages keyed by field name */
     errors?: Record<string, string>;
 }
 
-/**
- * Form component for creating or editing an ONNX OperationNode.
- *
- * @param props - OperationNodeAdder properties
- * @returns JSX element containing operator configuration inputs
- */
 export default function OperationNodeAdder({
-
-    reactSelectStyles,
     setOperationType,
     setOperationInputs,
     setOperationAttributes,
@@ -124,326 +136,480 @@ export default function OperationNodeAdder({
 
     const operationsTypes = useMemo(() => getOperationTypeOptions(schemaOps), [schemaOps]);
 
-    const [requiredInputs, setRequiredInputs] = useState<boolean[]>(operationType.inputs.map((input) => input.optional === undefined ? true : !input.optional));
-    const [disabledAttr, setDisabledAttr] = useState<boolean[]>(operationType.attributes ? Object.values(operationType.attributes).map(() => {
-            return false;
-        }) : []);
-
-    const allGraphNodes = (graphNodes && graphNodes.length > 0 ? graphNodes : valueNodes) || [];
-    const graphNodeOptions = Array.from(
-        new Map(
-            allGraphNodes
-                .filter((node: any) => Boolean(node?.data?.id || node?.id))
-                .map((node: any) => {
-                    const id = node?.data?.id || node?.id;
-                    return [id, { value: id, label: id }];
-                })
-        ).values()
+    const [enabledInputs, setEnabledInputs] = useState<boolean[]>(() =>
+        operationType.inputs.map((inp, idx) => !inp.optional || Boolean(operationInputs[idx])),
+    );
+    const [disabledAttr, setDisabledAttr] = useState<boolean[]>(() =>
+        operationType.attributes ? Object.values(operationType.attributes).map(() => false) : [],
     );
 
     useEffect(() => {
-        setRequiredInputs(operationType.inputs.map((input) => input.optional === undefined ? true : !input.optional));
-
-        const requiredAttrArray = operationType.attributes ? Object.values(operationType.attributes).map(() => {
-            return false;
-        }) : [];
-        setDisabledAttr(requiredAttrArray);
+        setEnabledInputs(
+            operationType.inputs.map((inp, idx) => !inp.optional || Boolean(operationInputs[idx])),
+        );
+        setDisabledAttr(
+            operationType.attributes ? Object.values(operationType.attributes).map(() => false) : [],
+        );
     }, [operationType]);
 
-    const opTypeSelectStyles = getReactSelectStyles(Boolean(errors.operationType));
+    const valueNodeOptions = useMemo(
+        () =>
+            valueNodes
+                .map((node: any) => node?.data?.id)
+                .filter(Boolean)
+                .map((id: string) => ({ value: id, label: id })),
+        [valueNodes],
+    );
+
+    const graphNodeOptions = useMemo(() => {
+        const all = (graphNodes && graphNodes.length > 0 ? graphNodes : valueNodes) || [];
+        return Array.from(
+            new Map(
+                all
+                    .filter((node: any) => Boolean(node?.data?.id || node?.id))
+                    .map((node: any) => {
+                        const id = node?.data?.id || node?.id;
+                        return [id, { value: id, label: id }];
+                    }),
+            ).values(),
+        );
+    }, [graphNodes, valueNodes]);
+
+    const attrList = operationType.attributes ? Object.values(operationType.attributes) : [];
+    const hasRequiredAttr = attrList.some((a) => a.required);
 
     return (
-        <>
-        <label htmlFor="operation-type">Operation Type: *</label>
-        <Select 
-            isSearchable
-            isClearable
-            name="operation-type"
-            options={operationsTypes}
-            defaultValue={operationsTypes[0]}
-            styles={opTypeSelectStyles}
-            onChange={(op) => {
-                 if (!op) return;
-                 const newOp = op.value;
-                 setOperationType(newOp);
-                 
-                 setOperationInputs([]);
-                 const newAttributes = newOp.attributes ? Object.values(newOp.attributes).map((att) => {
-                     if (att.type === AttributeType.GRAPH || att.type === AttributeType.GRAPHS) {
-                         return [];
-                     }
-                     if (
-                         att.type === AttributeType.TENSOR ||
-                         att.type === AttributeType.SPARSE_TENSOR ||
-                         att.type === AttributeType.TENSORS ||
-                         att.type === AttributeType.SPARSE_TENSORS
-                     ) {
-                         return {
-                             dataType: DataType.UNDEFINED,
-                             dims: [],
-                         };
-                     }
-                     return att.defaultValue !== undefined ? att.defaultValue : "";
-                 }) : [];
-                 setOperationAttributes(newAttributes);
-             }}
-            value={operationsTypes.find(op => op.value.opType === operationType.opType) || null} 
-        />
-        {errors.operationType && (
-            <span style={{ color: "#ff7875", fontSize: "12px", marginTop: "-2px" }}>{errors.operationType}</span>
-        )}
-        
-        <label htmlFor="inputs" style={{ marginTop: "8px", fontWeight: "bold" }}>Inputs:</label>
-        {operationType.inputs.map((input: IOInterface, index: number) => {
-            const isOptional = input.optional || false;
-            const isRequired = requiredInputs[index];
-            const inputErrorKey = `input_${input.name || index}`;
-            const hasInputError = Boolean(errors[inputErrorKey]);
-            const inputSelectStyles = getReactSelectStyles(hasInputError);
-
-            return (
-                <div key={input.name || index} style={{display: "flex", flexDirection: "column", gap: "5px", backgroundColor: "rgb(77, 74, 85)", padding: "1em", borderRadius: "20px", border: hasInputError ? "1px solid #ff4d4f" : "none"}}>
-                    <label>Name: {input.name} {isRequired && "*"}</label>
-                    <label>Constraint: {input.typeConstraint}</label>
-                    <label>Is Variadic: {input.variadic ? "Yes" : "No"}</label>
-                    <label>Required?</label>
-                    <input 
-                        type="checkbox"
-                        checked={!isOptional ? true : undefined}
-                        disabled={!isOptional}
-                        onChange={(e) => {
-                            if (!e.target.checked) {
-                                const newInputs = [...operationInputs];
-                                newInputs[index] = "";
-                                setOperationInputs(newInputs);
-                            }
-                            setRequiredInputs((prevRequiredInputs) => {
-                                const newRequiredInputs = [...prevRequiredInputs];
-                                newRequiredInputs[index] = e.target.checked;
-                                return newRequiredInputs;
-                            });
-                        }}
-                    />
-                    {input.variadic ? 
-                        <Select
-                        isDisabled={!isRequired} 
-                        isSearchable
-                        isClearable
-                        isMulti
-                        options={valueNodes.map((node: any) => ({
-                            value: node.data.id,
-                            label: node.data.id,
-                        }))}
-                        onChange={(selectedInputs) => {
-                            const newInputs = [...operationInputs];
-                            newInputs[index] = selectedInputs ? selectedInputs.map((input) => input.value).join(",") : "";
-                            setOperationInputs(newInputs);
-                        }}
-                        value={operationInputs[index] ? operationInputs[index].split(",").map((inputId) => ({ value: inputId, label: inputId })) : []}
-                        styles={inputSelectStyles}
-                        name={`input-${input.name}`}
-                        /> 
-                        : 
-                        <Select
-                        isDisabled={!isRequired}
-                        isSearchable
-                        isClearable
-                        options={valueNodes.map((node: any) => ({
-                            value: node.data.id,
-                            label: node.data.id,
-                        }))}
-                        onChange={(selectedInput) => {
-                            const newInputs = [...operationInputs];
-                            newInputs[index] = selectedInput ? selectedInput.value : "";
-                            setOperationInputs(newInputs);
-                        }}
-                        value={operationInputs[index] ? { value: operationInputs[index], label: operationInputs[index] } : null}
-                        styles={inputSelectStyles}
-                        name={`input-${input.name}`}
-                    />}
-                    {errors[inputErrorKey] && (
-                        <span style={{ color: "#ff7875", fontSize: "12px", marginTop: "2px" }}>{errors[inputErrorKey]}</span>
-                    )}
-                </div>
-            )})
-        }
-        
-        {Object.values(operationType.attributes).length > 0 && (
-            <label htmlFor="attributes" style={{ marginTop: "10px", fontWeight: "bold" }}>Attributes</label>
-        )}
-        {Object.values(operationType.attributes).map((att: AttributeDefinition, index: number) => {
-            const isAttrDisabled = att.required ? false : disabledAttr[index];
-            const currentVal = operationAttributes[index];
-            const attrErrorKey = `attr_${att.name}`;
-            const hasAttrError = Boolean(errors[attrErrorKey]);
-            const attrSelectStyles = getReactSelectStyles(hasAttrError);
-
-            const isGraphAttr = att.type === AttributeType.GRAPH || att.type === AttributeType.GRAPHS;
-            const isTensorAttr =
-                att.type === AttributeType.TENSOR ||
-                att.type === AttributeType.SPARSE_TENSOR ||
-                att.type === AttributeType.TENSORS ||
-                att.type === AttributeType.SPARSE_TENSORS;
-
-            return (
-                <div
-                    key={att.name}
-                    title={att.description}
-                    style={{
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: "6px",
-                        backgroundColor: "rgb(60, 58, 68)",
-                        padding: "12px",
-                        borderRadius: "12px",
-                        marginBottom: "10px",
-                        border: hasAttrError ? "1px solid #ff4d4f" : "none",
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "12px" }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
+                <label htmlFor="op_type_select">Operator Type *</label>
+                <Select
+                    inputId="op_type_select"
+                    isSearchable
+                    name="operation-type"
+                    options={operationsTypes}
+                    styles={compactSelectStyles(Boolean(errors.operationType))}
+                    onChange={(op) => {
+                        if (!op) return;
+                        const newOp = op.value;
+                        setOperationType(newOp);
+                        setOperationInputs([]);
+                        const newAttributes = newOp.attributes
+                            ? Object.values(newOp.attributes).map((att) => {
+                                  if (
+                                      att.type === AttributeType.GRAPH ||
+                                      att.type === AttributeType.GRAPHS
+                                  ) {
+                                      return [];
+                                  }
+                                  if (
+                                      att.type === AttributeType.TENSOR ||
+                                      att.type === AttributeType.SPARSE_TENSOR ||
+                                      att.type === AttributeType.TENSORS ||
+                                      att.type === AttributeType.SPARSE_TENSORS
+                                  ) {
+                                      return { dataType: DataType.UNDEFINED, dims: [] };
+                                  }
+                                  return att.defaultValue !== undefined ? att.defaultValue : "";
+                              })
+                            : [];
+                        setOperationAttributes(newAttributes);
                     }}
-                >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                        <label style={{ fontWeight: "bold" }}>{att.name} {att.required && "*"}</label>
-                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                            <label style={{ fontSize: "12px" }}>Enabled:</label>
-                            <input
-                                type="checkbox"
-                                checked={att.required ? true : !disabledAttr[index]}
-                                disabled={att.required ? true : false}
-                                onChange={(e) => {
-                                    const newAttributes = [...operationAttributes];
-                                    const newDisabledAttr = [...disabledAttr];
-                                    newDisabledAttr[index] = !e.target.checked;
-                                    if (!e.target.checked) {
-                                        newAttributes[index] = "";
-                                    } else {
-                                        if (isGraphAttr) {
-                                            newAttributes[index] = [];
-                                        } else if (isTensorAttr) {
-                                            newAttributes[index] = {
-                                                dataType: DataType.UNDEFINED,
-                                                dims: [],
-                                            };
-                                        } else {
-                                            newAttributes[index] = att.defaultValue !== undefined ? att.defaultValue : "";
-                                        }
-                                    }
-                                    setOperationAttributes(newAttributes);
-                                    setDisabledAttr(newDisabledAttr);
-                                }}
-                            />
-                        </div>
-                    </div>
-                    <label style={{ fontSize: "12px", color: "#bbb" }}>Type: {AttributeType[att.type] ?? att.type}</label>
+                    value={operationsTypes.find((op) => op.value.opType === operationType.opType) || null}
+                />
+                {errors.operationType && (
+                    <span style={{ color: "#ff7875", fontSize: "11px" }}>{errors.operationType}</span>
+                )}
+            </div>
 
-                    {isGraphAttr ? (
-                        <Select
-                            isMulti
-                            isSearchable
-                            isClearable
-                            isDisabled={isAttrDisabled}
-                            name={`attr-${att.name}`}
-                            options={graphNodeOptions}
-                            styles={attrSelectStyles}
-                            placeholder="Select graph nodes..."
-                            value={
-                                Array.isArray(currentVal)
-                                    ? (currentVal as any[]).map((val: any) => {
-                                          const id = typeof val === "string" ? val : (val?.value || val?.id || val?.data?.id || String(val));
-                                          return { value: id, label: id };
-                                      })
-                                    : typeof currentVal === "string" && currentVal !== ""
-                                    ? (currentVal as string).split(",").filter(Boolean).map((id) => ({ value: id.trim(), label: id.trim() }))
-                                    : []
-                            }
-                            onChange={(selectedOptions) => {
-                                const newAttributes = [...operationAttributes];
-                                newAttributes[index] = selectedOptions ? (selectedOptions as any[]).map((opt) => opt.value) : [];
-                                setOperationAttributes(newAttributes);
-                            }}
-                        />
-                    ) : isTensorAttr ? (
-                        <TensorNodeAdder
-                            reactSelectStyles={reactSelectStyles}
-                            setTensorDataType={(newDataType) => {
-                                const newAttributes = [...operationAttributes];
-                                const prev: Record<string, any> =
-                                    typeof newAttributes[index] === "object" && newAttributes[index] !== null
-                                        ? (newAttributes[index] as Record<string, any>)
-                                        : {};
-                                newAttributes[index] = {
-                                    ...prev,
-                                    dataType: newDataType,
-                                    literalType: newDataType,
-                                    dims: prev.dims ?? prev.shape ?? [],
-                                    shape: prev.shape ?? prev.dims ?? [],
-                                };
-                                setOperationAttributes(newAttributes);
-                            }}
-                            setTensorShapeValue={(newShape) => {
-                                const newAttributes = [...operationAttributes];
-                                const prev: Record<string, any> =
-                                    typeof newAttributes[index] === "object" && newAttributes[index] !== null
-                                        ? (newAttributes[index] as Record<string, any>)
-                                        : {};
-                                newAttributes[index] = {
-                                    ...prev,
-                                    dims: newShape,
-                                    shape: newShape,
-                                    dataType: prev.dataType ?? prev.literalType ?? DataType.UNDEFINED,
-                                    literalType: prev.literalType ?? prev.dataType ?? DataType.UNDEFINED,
-                                };
-                                setOperationAttributes(newAttributes);
-                            }}
-                            tensorDataType={
-                                (typeof currentVal === "object" && currentVal !== null)
-                                    ? ((currentVal as any).dataType ?? (currentVal as any).literalType ?? DataType.UNDEFINED)
-                                    : DataType.UNDEFINED
-                            }
-                            tensorShapeValue={
-                                (typeof currentVal === "object" && currentVal !== null)
-                                    ? ((currentVal as any).dims ?? ((currentVal as any).shape ?? []))
-                                    : []
-                            }
-                            showTensorKind={false}
-                            disabled={isAttrDisabled}
-                            errors={{
-                                tensorDataType: errors[`${attrErrorKey}_dataType`],
-                                tensorShape: errors[`${attrErrorKey}_shape`],
-                            }}
-                        />
-                    ) : (
-                        <input 
-                            type="text"
-                            pattern={getPattern(att.type)}
-                            disabled={isAttrDisabled}
-                            name={att.name}
-                            value={
-                                typeof currentVal === "string" || typeof currentVal === "number"
-                                    ? currentVal
-                                    : Array.isArray(currentVal)
-                                    ? currentVal.join(",")
-                                    : ""
-                            } 
-                            style={{
-                                border: hasAttrError ? "2px solid #ff4d4f" : "2px solid rgb(95, 92, 102)",
-                                background: hasAttrError ? "#321d23" : "#2c2a30",
-                                color: "white",
-                                borderRadius: "6px",
-                                padding: "8px",
-                                outline: "none",
-                            }}
-                            onChange={(e) => {
-                                const newAttributes = [...operationAttributes];
-                                newAttributes[index] = e.target.value;
-                                setOperationAttributes(newAttributes);
-                            }}
-                        />
-                    )}
-                    {errors[attrErrorKey] && (
-                        <span style={{ color: "#ff7875", fontSize: "12px", marginTop: "2px" }}>{errors[attrErrorKey]}</span>
-                    )}
+            {/* Compact Inputs Section */}
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                <div style={{ fontWeight: 700, color: "#87e8de", fontSize: "11px" }}>
+                    Inputs ({operationType.inputs.length})
                 </div>
-            );
-        })}
-        </>
-    )
+                {operationType.inputs.map((input: IOInterface, index: number) => {
+                    const isOptional = Boolean(input.optional);
+                    const isEnabled = enabledInputs[index] ?? !isOptional;
+                    const inputErrorKey = `input_${input.name || index}`;
+                    const hasInputError = Boolean(errors[inputErrorKey]);
+
+                    return (
+                        <div
+                            key={input.name || index}
+                            style={{
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: "4px",
+                                background: "#1b1a22",
+                                border: hasInputError ? "1px solid #ff4d4f" : "1px solid #3c3948",
+                                borderRadius: "6px",
+                                padding: "6px 8px",
+                            }}
+                        >
+                            <div
+                                style={{
+                                    display: "flex",
+                                    justifyContent: "space-between",
+                                    alignItems: "center",
+                                    gap: "6px",
+                                }}
+                            >
+                                <label
+                                    htmlFor={`op_input_${index}`}
+                                    style={{ fontWeight: 600, fontSize: "11px" }}
+                                >
+                                    {input.name}
+                                    {!isOptional && <span style={{ color: "#ff7875" }}> *</span>}
+                                    {input.variadic && (
+                                        <span style={{ color: "#87e8de", marginLeft: "4px" }}>
+                                            [multi]
+                                        </span>
+                                    )}
+                                </label>
+                                {isOptional ? (
+                                    <label
+                                        style={{
+                                            display: "inline-flex",
+                                            alignItems: "center",
+                                            gap: "4px",
+                                            fontSize: "10px",
+                                            color: "#9f9da7",
+                                        }}
+                                    >
+                                        <input
+                                            name={`op_input_opt_${index}`}
+                                            type="checkbox"
+                                            checked={isEnabled}
+                                            onChange={(e) => {
+                                                const checked = e.target.checked;
+                                                if (!checked) {
+                                                    const next = [...operationInputs];
+                                                    next[index] = "";
+                                                    setOperationInputs(next);
+                                                }
+                                                setEnabledInputs((prev) => {
+                                                    const next = [...prev];
+                                                    next[index] = checked;
+                                                    return next;
+                                                });
+                                            }}
+                                        />
+                                        optional
+                                    </label>
+                                ) : (
+                                    <span style={{ fontSize: "10px", color: "#8f8d99" }}>
+                                        {input.typeConstraint}
+                                    </span>
+                                )}
+                            </div>
+
+                            {input.variadic ? (
+                                <Select
+                                    inputId={`op_input_${index}`}
+                                    isDisabled={!isEnabled}
+                                    isSearchable
+                                    isClearable
+                                    isMulti
+                                    placeholder="Select value nodes..."
+                                    options={valueNodeOptions}
+                                    onChange={(selected) => {
+                                        const next = [...operationInputs];
+                                        next[index] = selected
+                                            ? selected.map((s) => s.value).join(",")
+                                            : "";
+                                        setOperationInputs(next);
+                                    }}
+                                    value={
+                                        operationInputs[index]
+                                            ? operationInputs[index]
+                                                  .split(",")
+                                                  .filter(Boolean)
+                                                  .map((id) => ({ value: id, label: id }))
+                                            : []
+                                    }
+                                    styles={compactSelectStyles(hasInputError)}
+                                    name={`input-${input.name}`}
+                                />
+                            ) : (
+                                <Select
+                                    inputId={`op_input_${index}`}
+                                    isDisabled={!isEnabled}
+                                    isSearchable
+                                    isClearable
+                                    placeholder={
+                                        valueNodeOptions.length === 0
+                                            ? "Create a Tensor/Constant first..."
+                                            : "Select input tensor..."
+                                    }
+                                    options={valueNodeOptions}
+                                    onChange={(selected) => {
+                                        const next = [...operationInputs];
+                                        next[index] = selected ? selected.value : "";
+                                        setOperationInputs(next);
+                                    }}
+                                    value={
+                                        operationInputs[index]
+                                            ? {
+                                                  value: operationInputs[index],
+                                                  label: operationInputs[index],
+                                              }
+                                            : null
+                                    }
+                                    styles={compactSelectStyles(hasInputError)}
+                                    name={`input-${input.name}`}
+                                />
+                            )}
+
+                            {errors[inputErrorKey] && (
+                                <span style={{ color: "#ff7875", fontSize: "11px" }}>
+                                    {errors[inputErrorKey]}
+                                </span>
+                            )}
+                        </div>
+                    );
+                })}
+            </div>
+
+            {/* Collapsible Attributes Section */}
+            {attrList.length > 0 && (
+                <details open={hasRequiredAttr}>
+                    <summary
+                        style={{
+                            cursor: "pointer",
+                            fontWeight: 700,
+                            fontSize: "11px",
+                            color: hasRequiredAttr ? "#ffd666" : "#b5b3bd",
+                        }}
+                    >
+                        Attributes ({attrList.length})
+                    </summary>
+                    <div
+                        style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: "6px",
+                            marginTop: "6px",
+                        }}
+                    >
+                        {attrList.map((att: AttributeDefinition, index: number) => {
+                            const isAttrDisabled = att.required ? false : disabledAttr[index];
+                            const currentVal = operationAttributes[index];
+                            const attrErrorKey = `attr_${att.name}`;
+                            const hasAttrError = Boolean(errors[attrErrorKey]);
+
+                            const isGraphAttr =
+                                att.type === AttributeType.GRAPH ||
+                                att.type === AttributeType.GRAPHS;
+                            const isTensorAttr =
+                                att.type === AttributeType.TENSOR ||
+                                att.type === AttributeType.SPARSE_TENSOR ||
+                                att.type === AttributeType.TENSORS ||
+                                att.type === AttributeType.SPARSE_TENSORS;
+
+                            return (
+                                <div
+                                    key={att.name}
+                                    title={att.description}
+                                    style={{
+                                        display: "flex",
+                                        flexDirection: "column",
+                                        gap: "4px",
+                                        background: "#1b1a22",
+                                        padding: "6px 8px",
+                                        borderRadius: "6px",
+                                        border: hasAttrError
+                                            ? "1px solid #ff4d4f"
+                                            : "1px solid #3c3948",
+                                    }}
+                                >
+                                    <div
+                                        style={{
+                                            display: "flex",
+                                            justifyContent: "space-between",
+                                            alignItems: "center",
+                                        }}
+                                    >
+                                        <label
+                                            htmlFor={`op_attr_${att.name}`}
+                                            style={{ fontWeight: 600, fontSize: "11px" }}
+                                        >
+                                            {att.name}
+                                            {att.required && (
+                                                <span style={{ color: "#ff7875" }}> *</span>
+                                            )}{" "}
+                                            <span style={{ color: "#8f8d99", fontWeight: 400 }}>
+                                                ({AttributeType[att.type] ?? att.type})
+                                            </span>
+                                        </label>
+                                        {!att.required && (
+                                            <input
+                                                name={`op_attr_en_${att.name}`}
+                                                aria-label={`Enable attribute ${att.name}`}
+                                                type="checkbox"
+                                                checked={!disabledAttr[index]}
+                                                onChange={(e) => {
+                                                    const nextAttrs = [...operationAttributes];
+                                                    const nextDisabled = [...disabledAttr];
+                                                    nextDisabled[index] = !e.target.checked;
+                                                    if (!e.target.checked) {
+                                                        nextAttrs[index] = "";
+                                                    } else if (isGraphAttr) {
+                                                        nextAttrs[index] = [];
+                                                    } else if (isTensorAttr) {
+                                                        nextAttrs[index] = {
+                                                            dataType: DataType.UNDEFINED,
+                                                            dims: [],
+                                                        };
+                                                    } else {
+                                                        nextAttrs[index] =
+                                                            att.defaultValue !== undefined
+                                                                ? att.defaultValue
+                                                                : "";
+                                                    }
+                                                    setOperationAttributes(nextAttrs);
+                                                    setDisabledAttr(nextDisabled);
+                                                }}
+                                            />
+                                        )}
+                                    </div>
+
+                                    {isGraphAttr ? (
+                                        <Select
+                                            inputId={`op_attr_${att.name}`}
+                                            isMulti
+                                            isSearchable
+                                            isClearable
+                                            isDisabled={isAttrDisabled}
+                                            name={`attr-${att.name}`}
+                                            options={graphNodeOptions}
+                                            styles={compactSelectStyles(hasAttrError)}
+                                            placeholder="Select subgraph nodes..."
+                                            value={
+                                                Array.isArray(currentVal)
+                                                    ? (currentVal as any[]).map((val: any) => {
+                                                          const id =
+                                                              typeof val === "string"
+                                                                  ? val
+                                                                  : val?.value ||
+                                                                    val?.id ||
+                                                                    val?.data?.id ||
+                                                                    String(val);
+                                                          return { value: id, label: id };
+                                                      })
+                                                    : typeof currentVal === "string" &&
+                                                        currentVal !== ""
+                                                      ? currentVal
+                                                            .split(",")
+                                                            .filter(Boolean)
+                                                            .map((id) => ({
+                                                                value: id.trim(),
+                                                                label: id.trim(),
+                                                            }))
+                                                      : []
+                                            }
+                                            onChange={(selected) => {
+                                                const next = [...operationAttributes];
+                                                next[index] = selected
+                                                    ? (selected as any[]).map((opt) => opt.value)
+                                                    : [];
+                                                setOperationAttributes(next);
+                                            }}
+                                        />
+                                    ) : isTensorAttr ? (
+                                        <TensorNodeAdder
+                                            idPrefix={`attr_${att.name}`}
+                                            setTensorDataType={(newDataType) => {
+                                                const next = [...operationAttributes];
+                                                const prev: Record<string, any> =
+                                                    typeof next[index] === "object" &&
+                                                    next[index] !== null
+                                                        ? (next[index] as Record<string, any>)
+                                                        : {};
+                                                next[index] = {
+                                                    ...prev,
+                                                    dataType: newDataType,
+                                                    literalType: newDataType,
+                                                    dims: prev.dims ?? prev.shape ?? [],
+                                                    shape: prev.shape ?? prev.dims ?? [],
+                                                };
+                                                setOperationAttributes(next);
+                                            }}
+                                            setTensorShapeValue={(newShape) => {
+                                                const next = [...operationAttributes];
+                                                const prev: Record<string, any> =
+                                                    typeof next[index] === "object" &&
+                                                    next[index] !== null
+                                                        ? (next[index] as Record<string, any>)
+                                                        : {};
+                                                next[index] = {
+                                                    ...prev,
+                                                    dims: newShape,
+                                                    shape: newShape,
+                                                    dataType:
+                                                        prev.dataType ??
+                                                        prev.literalType ??
+                                                        DataType.UNDEFINED,
+                                                    literalType:
+                                                        prev.literalType ??
+                                                        prev.dataType ??
+                                                        DataType.UNDEFINED,
+                                                };
+                                                setOperationAttributes(next);
+                                            }}
+                                            tensorDataType={
+                                                typeof currentVal === "object" && currentVal !== null
+                                                    ? ((currentVal as any).dataType ??
+                                                      (currentVal as any).literalType ??
+                                                      DataType.UNDEFINED)
+                                                    : DataType.UNDEFINED
+                                            }
+                                            tensorShapeValue={
+                                                typeof currentVal === "object" && currentVal !== null
+                                                    ? ((currentVal as any).dims ??
+                                                      (currentVal as any).shape ??
+                                                      [])
+                                                    : []
+                                            }
+                                            showTensorKind={false}
+                                            disabled={isAttrDisabled}
+                                            errors={{
+                                                tensorDataType: errors[`${attrErrorKey}_dataType`],
+                                                tensorShape: errors[`${attrErrorKey}_shape`],
+                                            }}
+                                        />
+                                    ) : (
+                                        <input
+                                            id={`op_attr_${att.name}`}
+                                            type="text"
+                                            pattern={getPattern(att.type)}
+                                            disabled={isAttrDisabled}
+                                            name={att.name}
+                                            value={
+                                                typeof currentVal === "string" ||
+                                                typeof currentVal === "number"
+                                                    ? currentVal
+                                                    : Array.isArray(currentVal)
+                                                      ? currentVal.join(",")
+                                                      : ""
+                                            }
+                                            style={textInputStyle(hasAttrError)}
+                                            onChange={(e) => {
+                                                const next = [...operationAttributes];
+                                                next[index] = e.target.value;
+                                                setOperationAttributes(next);
+                                            }}
+                                        />
+                                    )}
+                                    {errors[attrErrorKey] && (
+                                        <span style={{ color: "#ff7875", fontSize: "11px" }}>
+                                            {errors[attrErrorKey]}
+                                        </span>
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </div>
+                </details>
+            )}
+        </div>
+    );
 }

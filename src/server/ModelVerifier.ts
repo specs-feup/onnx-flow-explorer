@@ -13,13 +13,24 @@ export interface GraphInputSpec {
     readonly isDynamic: boolean;
 }
 
+export interface InputPreviewEntry {
+    readonly shape: readonly number[];
+    readonly sample: readonly number[];
+}
+
 export interface OutputVerificationEntry {
     readonly name: string;
     readonly originalName: string;
     readonly shapeMatch: boolean;
     readonly originalShape: readonly number[];
     readonly currentShape: readonly number[];
+    readonly elementCount: number;
     readonly maxAbsDiff: number;
+    readonly minVal: number;
+    readonly maxVal: number;
+    readonly meanVal: number;
+    readonly sampleOriginal: readonly number[];
+    readonly sampleCurrent: readonly number[];
     readonly passed: boolean;
 }
 
@@ -28,7 +39,9 @@ export interface VerificationReport {
     readonly durationMs: number;
     readonly atol: number;
     readonly rtol: number;
+    readonly seed: number;
     readonly inputShapes: Readonly<Record<string, readonly number[]>>;
+    readonly inputPreviews: Readonly<Record<string, InputPreviewEntry>>;
     readonly outputs: readonly OutputVerificationEntry[];
     readonly error?: string;
 }
@@ -177,11 +190,20 @@ export async function verifyGraphEquivalence(
             durationMs: performance.now() - t0,
             atol,
             rtol,
+            seed,
             inputShapes: {},
+            inputPreviews: {},
             outputs: [],
             error: "onnxruntime-web is not installed. Run `npm install onnxruntime-web` to enable live semantic verification.",
         };
     }
+
+    const sampleSlice = (data: ArrayLike<number | bigint | boolean>, limit = 8): number[] => {
+        const out: number[] = [];
+        const n = Math.min(data.length, limit);
+        for (let i = 0; i < n; i++) out.push(Number(data[i]));
+        return out;
+    };
 
     const currentSpecs = collectGraphInputSpecs(currentGraph);
     const originalSpecs = collectGraphInputSpecs(originalGraph);
@@ -190,12 +212,15 @@ export async function verifyGraphEquivalence(
     for (const s of currentSpecs) specById.set(s.id, s);
 
     const concreteShapes: Record<string, number[]> = {};
+    const inputPreviews: Record<string, InputPreviewEntry> = {};
     const allFeeds: Record<string, OrtTensorLike> = {};
     let idx = 0;
     for (const spec of specById.values()) {
         const dims = resolveConcreteShape(spec, options.specializeShapes);
         concreteShapes[spec.id] = dims;
-        allFeeds[spec.id] = makeSeededTensor(ort, spec.literalType, dims, seed + idx * 17);
+        const tensor = makeSeededTensor(ort, spec.literalType, dims, seed + idx * 17);
+        allFeeds[spec.id] = tensor;
+        inputPreviews[spec.id] = { shape: dims, sample: sampleSlice(tensor.data, 6) };
         idx++;
     }
 
@@ -245,7 +270,13 @@ export async function verifyGraphEquivalence(
                     shapeMatch: false,
                     originalShape: origTensor !== undefined ? [...origTensor.dims] : [],
                     currentShape: currTensor !== undefined ? [...currTensor.dims] : [],
+                    elementCount: currTensor !== undefined ? currTensor.data.length : 0,
                     maxAbsDiff: Number.POSITIVE_INFINITY,
+                    minVal: 0,
+                    maxVal: 0,
+                    meanVal: 0,
+                    sampleOriginal: origTensor !== undefined ? sampleSlice(origTensor.data) : [],
+                    sampleCurrent: currTensor !== undefined ? sampleSlice(currTensor.data) : [],
                     passed: false,
                 });
                 continue;
@@ -258,11 +289,21 @@ export async function verifyGraphEquivalence(
                 origShape.every((d, j) => d === currShape[j]);
 
             let maxAbsDiff = 0;
+            let minVal = Number.POSITIVE_INFINITY;
+            let maxVal = Number.NEGATIVE_INFINITY;
+            let sumVal = 0;
+            let finiteCount = 0;
             let elemOk = shapeMatch && origTensor.data.length === currTensor.data.length;
             const len = Math.min(origTensor.data.length, currTensor.data.length);
             for (let j = 0; j < len; j++) {
                 const a = Number(origTensor.data[j]);
                 const b = Number(currTensor.data[j]);
+                if (Number.isFinite(b)) {
+                    if (b < minVal) minVal = b;
+                    if (b > maxVal) maxVal = b;
+                    sumVal += b;
+                    finiteCount++;
+                }
                 if (Number.isNaN(a) && Number.isNaN(b)) continue;
                 if (!Number.isFinite(a) || !Number.isFinite(b)) {
                     if (a !== b) {
@@ -285,7 +326,13 @@ export async function verifyGraphEquivalence(
                 shapeMatch,
                 originalShape: origShape,
                 currentShape: currShape,
+                elementCount: currTensor.data.length,
                 maxAbsDiff,
+                minVal: finiteCount > 0 ? minVal : 0,
+                maxVal: finiteCount > 0 ? maxVal : 0,
+                meanVal: finiteCount > 0 ? sumVal / finiteCount : 0,
+                sampleOriginal: sampleSlice(origTensor.data),
+                sampleCurrent: sampleSlice(currTensor.data),
                 passed: elemOk,
             });
         }
@@ -295,7 +342,9 @@ export async function verifyGraphEquivalence(
             durationMs: performance.now() - t0,
             atol,
             rtol,
+            seed,
             inputShapes: concreteShapes,
+            inputPreviews,
             outputs,
         };
     } catch (error) {
@@ -304,7 +353,9 @@ export async function verifyGraphEquivalence(
             durationMs: performance.now() - t0,
             atol,
             rtol,
+            seed,
             inputShapes: concreteShapes,
+            inputPreviews,
             outputs: [],
             error: error instanceof Error ? error.message : String(error),
         };

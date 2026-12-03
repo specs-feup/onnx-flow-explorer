@@ -16,6 +16,7 @@ import expandCollapse from "cytoscape-expand-collapse";
 
 import defaultStylesheet from "@/styles/cytoscape/default.ts";
 import type { CytoscapeData } from "@/types/Cytoscape.ts";
+import { needsAutoLayout } from "@/utils/EditorGraphOps.ts";
 
 // Register core layout and UI plugins eagerly; cytoscape-elk (~1.5 MB) is lazy-loaded on demand.
 cytoscape.use(dagre);
@@ -336,6 +337,8 @@ export interface CanvasActionsHandle {
     zoomOut: () => void;
     expandAll: () => void;
     collapseAll: () => void;
+    autoLayout: () => void;
+    getNodePositions: () => Record<string, { x: number; y: number }>;
 }
 
 // --- MAIN COMPONENT ---
@@ -450,8 +453,15 @@ export default function CytoscapeGraph({
             apiRef.current = api;
         }
 
+        let cancelled = false;
+        const runSelectedLayout = () => {
+            if (cancelled || cy.destroyed()) return;
+            const layoutRunner = cy.layout(layout);
+            layoutRunner.run();
+            cy.fit(undefined, 28);
+        };
+
         if (!editorMode) {
-            let cancelled = false;
             expandedRegionsMap.clear();
             try {
                 if (apiRef.current && cy.nodes(":parent").length > 0) {
@@ -460,12 +470,6 @@ export default function CytoscapeGraph({
             } catch {
                 // Ignore expand-collapse edge cases on graphs without compound parents
             }
-            const runSelectedLayout = () => {
-                if (cancelled || cy.destroyed()) return;
-                const layoutRunner = cy.layout(layout);
-                layoutRunner.run();
-                cy.fit(undefined, 28);
-            };
             if (layout.name === "elk") {
                 void ensureElkLoaded().then(runSelectedLayout);
             } else {
@@ -475,7 +479,28 @@ export default function CytoscapeGraph({
                 cancelled = true;
             };
         }
-    }, [cyInstance, layout, editorMode]);
+
+        // In Editor Mode, check whether nodes are stacked/unpositioned (e.g. right after backend compile)
+        const liveCoords = new Set<string>();
+        const leafNodes = cy.nodes().filter((n) => !n.isParent());
+        leafNodes.forEach((n) => {
+            const p = n.position();
+            liveCoords.add(`${Math.round(p.x)},${Math.round(p.y)}`);
+        });
+        const liveStacked =
+            leafNodes.length > 1 && liveCoords.size <= Math.max(1, Math.floor(leafNodes.length / 2));
+
+        if (needsAutoLayout(cytoscapeData) || liveStacked) {
+            if (layout.name === "elk") {
+                void ensureElkLoaded().then(runSelectedLayout);
+            } else {
+                runSelectedLayout();
+            }
+        }
+        return () => {
+            cancelled = true;
+        };
+    }, [cyInstance, cytoscapeData, layout, editorMode]);
 
     // 3. Styling updates
     useEffect(() => {
@@ -515,6 +540,28 @@ export default function CytoscapeGraph({
                 handleCollapseAll(cy, apiRef.current);
                 cy.layout(layout).run();
                 cy.fit(undefined, 28);
+            },
+            autoLayout: () => {
+                const run = () => {
+                    if (cy.destroyed()) return;
+                    cy.layout(layout).run();
+                    cy.fit(undefined, 28);
+                };
+                if (layout.name === "elk") {
+                    void ensureElkLoaded().then(run);
+                } else {
+                    run();
+                }
+            },
+            getNodePositions: () => {
+                const positions: Record<string, { x: number; y: number }> = {};
+                cy.nodes().forEach((n) => {
+                    if (!n.isParent()) {
+                        const p = n.position();
+                        positions[n.id()] = { x: Math.round(p.x), y: Math.round(p.y) };
+                    }
+                });
+                return positions;
             },
         };
         return () => {
@@ -557,28 +604,110 @@ export default function CytoscapeGraph({
         const cy = cyInstance && !cyInstance.destroyed() ? cyInstance : null;
         if (!cy || !cytoscapeData) return;
 
+        let pendingTapTimer: ReturnType<typeof setTimeout> | null = null;
+        let lastTappedNodeId: string | null = null;
+        let lastTapTime = 0;
+        let lastToggledNodeId: string | null = null;
+        let lastToggledAt = 0;
+
+        const clearPendingTap = () => {
+            if (pendingTapTimer !== null) {
+                clearTimeout(pendingTapTimer);
+                pendingTapTimer = null;
+            }
+        };
+
+        const toggleCompoundNode = (ele: any): boolean => {
+            if (!apiRef.current) return false;
+            const nodeId = ele.id();
+            const now = Date.now();
+            // Prevent tap + native dbltap from double-toggling the same node back and forth
+            if (lastToggledNodeId === nodeId && now - lastToggledAt < 450) {
+                return false;
+            }
+            const onnxData = ele.data("onnxData");
+            const isMultiRegion =
+                onnxData?.kind === "OperationNode" &&
+                Array.isArray(onnxData.regions) &&
+                onnxData.regions.length > 1;
+
+            let toggled = false;
+            if (isMultiRegion) {
+                if (expandedRegionsMap.has(nodeId)) {
+                    hideAllRegions(cy, apiRef.current, nodeId);
+                } else {
+                    showRegion(cy, apiRef.current, nodeId, 0);
+                }
+                toggled = true;
+            } else if (apiRef.current.isExpandable(ele)) {
+                apiRef.current.expand(ele, { animate: false });
+                toggled = true;
+            } else if (apiRef.current.isCollapsible(ele)) {
+                apiRef.current.collapse(ele, { animate: false });
+                toggled = true;
+            }
+
+            if (toggled) {
+                if (layout.name !== "elk") {
+                    cy.layout(layout).run();
+                    cy.fit(undefined, 28);
+                }
+                lastToggledNodeId = nodeId;
+                lastToggledAt = Date.now();
+            }
+            return toggled;
+        };
+
         const onNodeTap = (e: any) => {
-            if (!e.target?.isNode?.() || !onNodeSelected) return;
+            if (!e.target?.isNode?.()) return;
+            const ele = e.target;
+            const nodeId = ele.id();
+            const onnxData = ele.data("onnxData");
+            const isCompoundCapable =
+                Boolean(apiRef.current?.isExpandable(ele)) ||
+                Boolean(apiRef.current?.isCollapsible(ele)) ||
+                (onnxData?.kind === "OperationNode" &&
+                    Array.isArray(onnxData.regions) &&
+                    onnxData.regions.length > 0);
+
+            const now = Date.now();
+            if (isCompoundCapable && lastTappedNodeId === nodeId && now - lastTapTime < 350) {
+                // Rapid 2nd click on a Loop/If node: cancel single-click popup and toggle ONCE
+                clearPendingTap();
+                lastTappedNodeId = null;
+                lastTapTime = 0;
+                toggleCompoundNode(ele);
+                return;
+            }
+
+            lastTappedNodeId = nodeId;
+            lastTapTime = now;
+
+            if (!onNodeSelected) return;
             const rect = containerRef.current?.getBoundingClientRect();
             const pos = e.renderedPosition;
-            onNodeSelected(e.target.data(), rect ? { x: rect.left + pos.x, y: rect.top + pos.y } : { x: 10, y: 10 });
+            const screenPos = rect ? { x: rect.left + pos.x, y: rect.top + pos.y } : { x: 10, y: 10 };
+            const nodeData = ele.data();
+
+            if (isCompoundCapable) {
+                // Delay NodePopup briefly so a 2nd click isn't intercepted by NodePopup's full-screen backdrop
+                clearPendingTap();
+                pendingTapTimer = setTimeout(() => {
+                    pendingTapTimer = null;
+                    onNodeSelected(nodeData, screenPos);
+                }, 260);
+            } else {
+                onNodeSelected(nodeData, screenPos);
+            }
         };
         cy.on("tap", "node", onNodeTap);
 
         const onNodeDblTap = (e: any) => {
-            if (!e.target?.isNode?.() || !apiRef.current) return;
-            const ele = e.target;
-            if (apiRef.current.isExpandable(ele)) {
-                apiRef.current.expand(ele, { animate: false });
-                if (layout.name !== "elk") {
-                    cy.layout(layout).run();
-                }
-            } else if (apiRef.current.isCollapsible(ele)) {
-                apiRef.current.collapse(ele, { animate: false });
-                if (layout.name !== "elk") {
-                    cy.layout(layout).run();
-                }
-            }
+            if (!e.target?.isNode?.()) return;
+            clearPendingTap();
+            lastTappedNodeId = null;
+            lastTapTime = 0;
+            toggleCompoundNode(e.target);
         };
         cy.on("dbltap", "node", onNodeDblTap);
 
@@ -595,12 +724,13 @@ export default function CytoscapeGraph({
         const menus = setupContextMenus(cy, apiRef.current, editorMode, onAddNodeRequested, onEditNodeRequested, onDeleteNodeRequested, onDeleteEdgeRequested);
 
         return () => {
+            clearPendingTap();
             cy.off("tap", "node", onNodeTap);
             cy.off("dbltap", "node", onNodeDblTap);
             cy.off("tap", "edge", onEdgeTap);
             menus.forEach(m => m.destroy());
         };
-    }, [cyInstance, cytoscapeData, editorMode, onNodeSelected, onEdgeSelected, onAddNodeRequested, onEditNodeRequested, onDeleteNodeRequested, onDeleteEdgeRequested]);
+    }, [cyInstance, cytoscapeData, editorMode, layout, onNodeSelected, onEdgeSelected, onAddNodeRequested, onEditNodeRequested, onDeleteNodeRequested, onDeleteEdgeRequested]);
 
     return (
         <div style={style} ref={containerRef}>

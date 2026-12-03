@@ -39,6 +39,57 @@ describe("SampleWorkloads & ExplorerSession", () => {
         expect(npu?.preferredLayout).toBe("NHWC");
         expect(npu?.matrixTile).toEqual([4, 4, 4]);
         expect(npu?.vectorWidth).toBe(4);
+        expect(npu?.nativePrimitives.length).toBeGreaterThan(0);
+        expect(Array.isArray(npu?.nativeTensorOps)).toBe(true);
+    });
+
+    it("resolves custom ISA profiles and enforces nativePrimitives / nativeTensorOps during lowering", () => {
+        const customProfile = resolveExplorerProfile({
+            targetProfile: "custom",
+            schedulePreset: "none",
+            exactOnly: false,
+            customNativePrimitives: ["Add", "Mul", "Relu", "Loop", "Gather"],
+            customNativeTensorOps: ["Transpose"],
+            preferredLayout: "NHWC",
+            vectorWidth: 8,
+            matrixTile: [2, 2, 2],
+        });
+        expect(customProfile).toBeDefined();
+        expect(customProfile?.name).toBe("custom-isa");
+        expect(customProfile?.nativePrimitives.has("Relu")).toBe(true);
+        // Every nativeTensorOp must also be preserved as a nativePrimitive
+        expect(customProfile?.nativePrimitives.has("Transpose")).toBe(true);
+        expect(customProfile?.nativeTensorOps?.has("Transpose")).toBe(true);
+        expect(customProfile?.nativePrimitives.has("Gemm")).toBe(false);
+        expect(customProfile?.preferredLayout).toBe("NHWC");
+        expect(customProfile?.vectorWidth).toBe(8);
+        expect(customProfile?.matrixTile).toEqual([2, 2, 2]);
+
+        // Test Canonicalization on MLP Block: when Relu is in custom ISA, Relu stays; Gemm gets lowered.
+        const mlp = findSampleWorkload("sample:mlp-block")!;
+        const keepReluSession = new ExplorerSession(mlp.build(), mlp.name, {
+            targetProfile: "custom",
+            customNativePrimitives: ["Add", "Mul", "Relu", "MatMul"],
+            exactOnly: false,
+        });
+        keepReluSession.runPass("Canonicalization");
+        const keepOps = new Set(
+            Array.from(keepReluSession.graph.getOperationNodes()).map((n) => n.type),
+        );
+        expect(keepOps.has("Relu")).toBe(true);
+        expect(keepOps.has("Gemm")).toBe(false);
+
+        // When Relu is NOT in custom ISA, Canonicalization decomposes Relu (e.g. into Max).
+        const lowerReluSession = new ExplorerSession(mlp.build(), mlp.name, {
+            targetProfile: "custom",
+            customNativePrimitives: ["Add", "Mul", "Max", "MatMul"],
+            exactOnly: false,
+        });
+        lowerReluSession.runPass("Canonicalization");
+        const lowerOps = new Set(
+            Array.from(lowerReluSession.graph.getOperationNodes()).map((n) => n.type),
+        );
+        expect(lowerOps.has("Relu")).toBe(false);
     });
 
     it("exercises all 14 individual passes via runPass()", () => {

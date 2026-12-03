@@ -351,4 +351,81 @@ describe("CytoscapeLoader & ExplorerSerializer", () => {
         );
         expect(report.issues.some((i) => i.severity === "warning")).toBe(true);
     });
+
+    it("auto-promotes dangling sink intermediate tensors to graph outputs when no explicit output exists", () => {
+        const cyJson: UnifiedExplorerJson = {
+            elements: {
+                nodes: [
+                    {
+                        data: {
+                            id: "x_in",
+                            onnxData: {
+                                kind: "TensorNode",
+                                id: "x_in",
+                                tensorType: "input",
+                                literalType: DataType.FLOAT,
+                                shape: [1, 4],
+                                metadata: {},
+                            },
+                        },
+                    },
+                    {
+                        data: {
+                            id: "relu_1",
+                            onnxData: {
+                                kind: "OperationNode",
+                                id: "relu_1",
+                                opType: "Relu",
+                                attributes: {},
+                                inputs: ["x_in"],
+                                regions: [],
+                                metadata: {},
+                            },
+                        },
+                    },
+                    {
+                        data: {
+                            id: "output_relu_1_Y",
+                            onnxData: {
+                                kind: "TensorNode",
+                                id: "output_relu_1_Y",
+                                tensorType: "intermediate",
+                                literalType: DataType.UNDEFINED,
+                                shape: [],
+                                metadata: {},
+                            },
+                        },
+                    },
+                ],
+                edges: [
+                    {
+                        data: {
+                            id: "e1",
+                            source: "x_in",
+                            target: "relu_1",
+                            isCrossGraph: false,
+                        },
+                    },
+                    {
+                        data: {
+                            id: "e2",
+                            source: "relu_1",
+                            target: "output_relu_1_Y",
+                            isCrossGraph: false,
+                        },
+                    },
+                ],
+            },
+        };
+
+        const graph = createGraphFromCytoscape(cyJson);
+        const reserialized = generateUnifiedExplorerJson(graph);
+        const outNode = reserialized.elements.nodes.find((n) => n.data.id === "output_relu_1_Y");
+        expect(outNode?.data.onnxData?.kind).toBe("TensorNode");
+        if (outNode?.data.onnxData?.kind === "TensorNode") {
+            expect(outNode.data.onnxData.tensorType).toBe("output");
+            expect(outNode.data.onnxData.literalType).toBe(DataType.FLOAT);
+            expect(outNode.data.onnxData.shape).toEqual([1, 4]);
+        }
+    });
 });

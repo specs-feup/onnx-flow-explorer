@@ -38,6 +38,7 @@ export {
     collectGraphInputSpecs,
     verifyGraphEquivalence,
     type GraphInputSpec,
+    type InputPreviewEntry,
     type OutputVerificationEntry,
     type VerificationReport,
     type VerifyEquivalenceOptions,

@@ -1,50 +1,36 @@
 /**
  * @file ConstantNodeAdder.tsx
- * @description Sub-form component for configuring an ONNX ConstantNode (TensorProto).
- * Manages tensor proto name, literal data type selection, shape dimension configuration,
- * and comma-separated raw constant values with count validation.
+ * @description Compact sub-form for configuring an ONNX ConstantNode matching the Compiler sidebar.
  */
 
-import Select from "react-select";
+import type { CSSProperties } from "react";
 import { dataTypeOptions, type DataType, type KnownShape } from "@/types/Onnx.ts";
 import { DimensionBuilder } from "./DimensionBuilder.tsx";
-import { getReactSelectStyles } from "@/styles/ReactSelectStyle.ts";
 
-/**
- * Properties for the ConstantNodeAdder component.
- */
+const inputStyle = (hasError: boolean): CSSProperties => ({
+    background: hasError ? "#321d23" : "#19181f",
+    color: "#ffffff",
+    border: hasError ? "1px solid #ff4d4f" : "1px solid #5f5c66",
+    borderRadius: "5px",
+    padding: "4px 6px",
+    fontSize: "12px",
+    width: "100%",
+});
+
 interface ConstantNodeAdderProps {
-    /** Optional custom styles for ReactSelect */
     reactSelectStyles?: any;
-    /** Current constant TensorProto name */
     constantProtoName: string;
-    /** Selected ONNX DataType for the constant values */
     constantDataType: DataType;
-    /** Array of fixed integer dimensions defining the constant tensor shape */
     constantShape: KnownShape;
-    /** Array of raw parsed data values */
     protoData: (number | bigint | string)[];
-    /** State setter for the constant TensorProto name */
     setConstantProtoName: (value: string) => void;
-    /** State setter for the constant data type */
     setConstantDataType: (value: DataType) => void;
-    /** State setter for the constant shape */
     setConstantShape: (value: KnownShape) => void;
-    /** State setter for the raw data array */
     setProtoData: (value: (number | bigint | string)[]) => void;
-    /** Object containing form validation error messages keyed by field name */
     errors?: Record<string, string>;
 }
 
-/**
- * Form component for creating or editing an ONNX ConstantNode.
- *
- * @param props - ConstantNodeAdder properties
- * @returns JSX element containing constant configuration inputs
- */
 export default function ConstantNodeAdder({
-
-    reactSelectStyles,
     constantProtoName,
     constantDataType,
     constantShape,
@@ -55,80 +41,100 @@ export default function ConstantNodeAdder({
     setProtoData,
     errors = {},
 }: ConstantNodeAdderProps) {
-    const expectedValuesCount = constantShape.length === 0 ? 1 : constantShape.reduce((acc, v) => acc * (Number(v) || 1), 1);
-    const dataTypeSelectStyles = getReactSelectStyles(Boolean(errors.constantDataType));
+    const expectedValuesCount =
+        constantShape.length === 0
+            ? 1
+            : constantShape.reduce((acc, v) => acc * (Number(v) || 1), 1);
 
     return (
-        <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-            <label htmlFor="constantTensorProto" style={{ fontWeight: "bold" }}>Constant TensorProto</label>
-            <label>Name: *</label>
-            <input 
-                type="text" 
-                name="tensorName" 
-                onChange={(e) => setConstantProtoName(e.target.value)}
-                value={constantProtoName}
-                style={{
-                    border: errors.constantProtoName ? "2px solid #ff4d4f" : "2px solid rgb(95, 92, 102)",
-                    background: errors.constantProtoName ? "#321d23" : "#2c2a30",
-                    color: "white",
-                    borderRadius: "6px",
-                    padding: "8px",
-                    outline: "none",
-                }}
-            />
-            {errors.constantProtoName && (
-                <span style={{ color: "#ff7875", fontSize: "12px", marginTop: "-2px" }}>{errors.constantProtoName}</span>
-            )}
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "12px" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
+                <label style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
+                    <span>Proto Name *</span>
+                    <input
+                        id="const_proto_name"
+                        name="tensorName"
+                        type="text"
+                        placeholder="e.g. W1"
+                        onChange={(e) => setConstantProtoName(e.target.value)}
+                        value={constantProtoName}
+                        style={inputStyle(Boolean(errors.constantProtoName))}
+                    />
+                </label>
 
-            <label>Data Type:</label>
-            <Select 
-                name="dataType"
-                options={dataTypeOptions}
-                styles={dataTypeSelectStyles}
-                onChange={(e: any) => setConstantDataType(e?.value ?? 0)}
-                value={dataTypeOptions.find(opt => opt.value === constantDataType) || null}
-                defaultValue={dataTypeOptions[0]}
-            />
-            {errors.constantDataType && (
-                <span style={{ color: "#ff7875", fontSize: "12px", marginTop: "-2px" }}>{errors.constantDataType}</span>
-            )}
-
-            <label>Shape:</label>
-            <DimensionBuilder 
-                value={constantShape}
-                onChange={setConstantShape}
-                hasError={Boolean(errors.constantShape)}
-            />
-            {errors.constantShape && (
-                <span style={{ color: "#ff7875", fontSize: "12px", marginTop: "-2px" }}>{errors.constantShape}</span>
-            )}
-
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", color: "#bbb", marginTop: "2px" }}>
-                <span>Expected Values: {expectedValuesCount}</span>
-                <span style={{ color: protoData.length !== expectedValuesCount && errors.protoData ? "#ff7875" : "#bbb" }}>
-                    Actual Values: {protoData.length}
-                </span>
+                <label style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
+                    <span>Data Type *</span>
+                    <select
+                        id="const_dtype"
+                        name="constantDataType"
+                        style={inputStyle(Boolean(errors.constantDataType))}
+                        value={constantDataType}
+                        onChange={(e) => setConstantDataType(Number(e.target.value) as DataType)}
+                    >
+                        {dataTypeOptions.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                            </option>
+                        ))}
+                    </select>
+                </label>
             </div>
 
-            <label>Data: * (comma-separated)</label>
-            <textarea 
-                rows={5} 
-                name="data" 
-                style={{
-                    flexShrink: 0, 
-                    alignSelf: "stretch",
-                    border: errors.protoData ? "2px solid #ff4d4f" : "2px solid rgb(95, 92, 102)",
-                    background: errors.protoData ? "#321d23" : "#2c2a30",
-                    color: "white",
-                    borderRadius: "6px",
-                    padding: "8px",
-                    outline: "none",
-                }}
-                onChange={(e) => {setProtoData(e.target.value.split(",").map(s => s.trim()).filter(Boolean))}}
-                value={protoData.join(",")}
-            />
+            {errors.constantProtoName && (
+                <span style={{ color: "#ff7875", fontSize: "11px" }}>{errors.constantProtoName}</span>
+            )}
+            {errors.constantDataType && (
+                <span style={{ color: "#ff7875", fontSize: "11px" }}>{errors.constantDataType}</span>
+            )}
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                <span>Shape</span>
+                <DimensionBuilder
+                    value={constantShape}
+                    onChange={setConstantShape}
+                    hasError={Boolean(errors.constantShape)}
+                    idPrefix="const_dim"
+                />
+                {errors.constantShape && (
+                    <span style={{ color: "#ff7875", fontSize: "11px" }}>{errors.constantShape}</span>
+                )}
+            </div>
+
+            <label style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
+                <span style={{ display: "flex", justifyContent: "space-between" }}>
+                    <span>Values * (comma-separated)</span>
+                    <span
+                        style={{
+                            fontSize: "11px",
+                            color: protoData.length === expectedValuesCount ? "#86efac" : "#ffd666",
+                        }}
+                    >
+                        {protoData.length} / {expectedValuesCount}
+                    </span>
+                </span>
+                <textarea
+                    id="const_proto_data"
+                    name="data"
+                    rows={3}
+                    placeholder="e.g. 0.5, -0.25, 1.0, 0.0"
+                    style={{
+                        ...inputStyle(Boolean(errors.protoData)),
+                        fontFamily: "monospace",
+                        fontSize: "11px",
+                    }}
+                    onChange={(e) =>
+                        setProtoData(
+                            e.target.value
+                                .split(",")
+                                .map((s) => s.trim())
+                                .filter(Boolean),
+                        )
+                    }
+                    value={protoData.join(", ")}
+                />
+            </label>
             {errors.protoData && (
-                <span style={{ color: "#ff7875", fontSize: "12px", marginTop: "-2px" }}>{errors.protoData}</span>
+                <span style={{ color: "#ff7875", fontSize: "11px" }}>{errors.protoData}</span>
             )}
         </div>
     );

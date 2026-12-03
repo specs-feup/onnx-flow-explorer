@@ -1,40 +1,31 @@
 /**
  * @file DimensionBuilder.tsx
- * @description Interactive tensor shape builder component. Allows adding, removing,
- * and editing individual tensor rank dimensions with support for fixed integers,
- * dynamic/symbolic dimension strings, and undefined/unknown sizes.
+ * @description Compact tensor shape builder matching the Compiler sidebar visual language.
  */
 
 import React from "react";
-import { type Shape, type KnownShape } from "@/types/Onnx.ts";
+import type { KnownShape, Shape } from "@/types/Onnx.ts";
 
-/**
- * Properties for the DimensionBuilder component.
- */
 interface DimensionBuilderProps {
-    /** The active shape array (e.g. [1, 3, 224, 224] or ["batch", 3, undefined, undefined]) */
     value: Shape | KnownShape;
-    /** Callback triggered when shape dimensions are modified, added, or removed */
     onChange: ((shape: KnownShape) => void) | ((shape: Shape) => void);
-    /** Flag indicating whether the shape has validation errors */
     hasError?: boolean;
-    /** Optional array of dimension indices that failed validation */
     errorIndices?: number[];
+    idPrefix?: string;
 }
 
-/**
- * Component for interactively configuring multi-dimensional tensor shapes.
- *
- * @param props - DimensionBuilder properties
- * @returns JSX element containing the shape dimension tag list and Add Dimension button
- */
-export const DimensionBuilder: React.FC<DimensionBuilderProps> = ({ value = [], onChange, hasError = false, errorIndices = [] }) => {
-
+export const DimensionBuilder: React.FC<DimensionBuilderProps> = ({
+    value = [],
+    onChange,
+    hasError = false,
+    errorIndices = [],
+    idPrefix = "dim",
+}) => {
     const shapeList = value || [];
     const emitShape = onChange as (shape: Shape) => void;
 
     const addDimension = () => {
-        emitShape([...shapeList, undefined]);
+        emitShape([...shapeList, 1]);
     };
 
     const removeDimension = (indexToRemove: number) => {
@@ -57,48 +48,54 @@ export const DimensionBuilder: React.FC<DimensionBuilderProps> = ({ value = [], 
     };
 
     return (
-        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", alignItems: "center" }}>
                 {shapeList.map((dim, idx) => {
                     const isDimError = hasError || errorIndices.includes(idx);
                     return (
                         <div
                             key={idx}
                             style={{
-                                display: "flex",
+                                display: "inline-flex",
                                 alignItems: "center",
-                                background: isDimError ? "#321d23" : "#2c2a30",
-                                border: isDimError ? "1px solid #ff4d4f" : "1px solid rgb(95, 92, 102)",
-                                borderRadius: "6px",
-                                padding: "2px 6px",
-                                gap: "4px",
+                                background: isDimError ? "#321d23" : "#19181f",
+                                border: isDimError ? "1px solid #ff4d4f" : "1px solid #5f5c66",
+                                borderRadius: "5px",
+                                padding: "2px 5px",
+                                gap: "3px",
                             }}
                         >
-                            <span style={{ fontSize: "11px", color: isDimError ? "#ff7875" : "#888" }}>D{idx}:</span>
+                            <span style={{ fontSize: "10px", color: isDimError ? "#ff7875" : "#8f8d99" }}>
+                                D{idx}:
+                            </span>
                             <input
+                                id={`${idPrefix}_${idx}`}
+                                name={`${idPrefix}_${idx}`}
+                                aria-label={`Dimension ${idx}`}
                                 type="text"
-                                pattern="[0-9]+"
                                 value={dim === undefined ? "" : String(dim)}
                                 placeholder="?"
                                 onChange={(e) => updateDimension(idx, e.target.value)}
                                 style={{
-                                    width: "60px",
+                                    width: "42px",
                                     background: "transparent",
                                     border: "none",
-                                    color: "white",
-                                    fontSize: "13px",
+                                    color: "#ffffff",
+                                    fontSize: "12px",
                                     outline: "none",
                                 }}
                             />
                             <button
                                 type="button"
                                 onClick={() => removeDimension(idx)}
+                                title={`Remove dimension ${idx}`}
                                 style={{
                                     background: "transparent",
                                     border: "none",
-                                    color: "#ff4d4f",
+                                    color: "#ff7875",
                                     cursor: "pointer",
-                                    padding: "0 4px",
+                                    padding: "0 2px",
+                                    fontSize: "12px",
                                 }}
                             >
                                 ×
@@ -106,23 +103,22 @@ export const DimensionBuilder: React.FC<DimensionBuilderProps> = ({ value = [], 
                         </div>
                     );
                 })}
+                <button
+                    type="button"
+                    onClick={addDimension}
+                    style={{
+                        padding: "3px 8px",
+                        borderRadius: "5px",
+                        background: "#2e2b36",
+                        color: "#e5e5e7",
+                        border: "1px solid #5f5c66",
+                        cursor: "pointer",
+                        fontSize: "11px",
+                    }}
+                >
+                    + Dim (Rank {shapeList.length})
+                </button>
             </div>
-
-            <button
-                type="button"
-                onClick={addDimension}
-                style={{
-                    padding: "6px",
-                    borderRadius: "4px",
-                    background: "#3e3c46",
-                    color: "white",
-                    border: "1px solid rgb(95, 92, 102)",
-                    cursor: "pointer",
-                    fontSize: "12px",
-                }}
-            >
-                + Add Dim (Rank: {shapeList.length})
-            </button>
         </div>
     );
 };

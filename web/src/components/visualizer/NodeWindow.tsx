@@ -28,6 +28,9 @@ interface NodePopupProps {
     onNodeSelected?: (node: any, pos: { x: number; y: number }) => void;
     onHighlightNodes?: (nodeIds: string[]) => void;
     onFocusNode?: (nodeId: string) => void;
+    editorMode?: boolean;
+    onEditNode?: (node: any) => void;
+    onDeleteNode?: (nodeId: string) => void;
 }
 
 export default function NodePopup({
@@ -41,6 +44,9 @@ export default function NodePopup({
     onNodeSelected,
     onHighlightNodes,
     onFocusNode,
+    editorMode = false,
+    onEditNode,
+    onDeleteNode,
 }: NodePopupProps) {
     const [showLoopWindow, setShowLoopWindow] = useState(false);
     const [activeRegionIdx, setActiveRegionIdx] = useState(0);
@@ -312,6 +318,35 @@ export default function NodePopup({
                 )}
 
                 <div style={{ display: "flex", gap: "6px", marginTop: "4px", flexWrap: "wrap" }}>
+                    {editorMode && onEditNode && (
+                        <button
+                            type="button"
+                            onClick={() => onEditNode(selectedNode)}
+                            style={{
+                                cursor: "pointer",
+                                padding: "5px 8px",
+                                background: "#1d3a5c",
+                                borderColor: "#38bdf8",
+                            }}
+                        >
+                            ✎ Edit Node
+                        </button>
+                    )}
+                    {editorMode && onDeleteNode && (
+                        <button
+                            type="button"
+                            onClick={() => onDeleteNode(selectedNode.id)}
+                            style={{
+                                cursor: "pointer",
+                                padding: "5px 8px",
+                                background: "#4a1c22",
+                                borderColor: "#ef4444",
+                                color: "#fecaca",
+                            }}
+                        >
+                            ✕ Delete
+                        </button>
+                    )}
                     {hasRegions && (
                         <button
                             className="loop-btn"

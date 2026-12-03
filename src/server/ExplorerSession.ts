@@ -134,7 +134,7 @@ export type ExplorerPassName = (typeof EXPLORER_PASS_NAMES)[number];
 
 /** JSON-serializable compiler configuration controlled by the Explorer UI. */
 export interface ExplorerConfig {
-    targetProfile?: "none" | "scalar-cgra" | "vector-dsp" | "matrix-npu";
+    targetProfile?: "none" | "scalar-cgra" | "vector-dsp" | "matrix-npu" | "custom";
     canonicalize: boolean;
     loopLowering: boolean;
     optimize: boolean;
@@ -151,6 +151,10 @@ export interface ExplorerConfig {
     matrixTile?: readonly [number, number, number] | undefined;
     preferredLayout?: PreferredLayout | undefined;
     specializeShapes?: ShapeSpecializationOptions | undefined;
+    /** Optional custom native primitive ISA list (ops skipped by CanonicalizationPass). */
+    customNativePrimitives?: readonly string[] | undefined;
+    /** Optional custom native tensor-level ops (subset also skipped by LoopLoweringPass). */
+    customNativeTensorOps?: readonly string[] | undefined;
 }
 
 export interface ExplorerSnapshot {
@@ -211,11 +215,60 @@ export function createDefaultExplorerConfig(): ExplorerConfig {
 }
 
 export function resolveExplorerProfile(
-    name: ExplorerConfig["targetProfile"],
+    nameOrConfig: ExplorerConfig["targetProfile"] | Partial<ExplorerConfig>,
 ): TargetProfile | undefined {
-    if (name === undefined || name === "none") return undefined;
-    if (name === "matrix-npu") return MATRIX_NPU_EXPLORER_PROFILE;
-    return resolveTargetProfile(name);
+    const isConfig = typeof nameOrConfig === "object";
+    const name = isConfig ? nameOrConfig.targetProfile : nameOrConfig;
+    const customPrims = isConfig ? nameOrConfig.customNativePrimitives : undefined;
+    const customTensorOps = isConfig ? nameOrConfig.customNativeTensorOps : undefined;
+    const hasCustomIsa =
+        name === "custom" ||
+        (customPrims !== undefined && customPrims.length > 0) ||
+        (customTensorOps !== undefined && customTensorOps.length > 0);
+
+    let base: TargetProfile | undefined;
+    if (name === "matrix-npu") {
+        base = MATRIX_NPU_EXPLORER_PROFILE;
+    } else if (name === "scalar-cgra" || name === "vector-dsp") {
+        base = resolveTargetProfile(name);
+    }
+
+    if (!hasCustomIsa) {
+        return base;
+    }
+
+    const primSet =
+        customPrims !== undefined && customPrims.length > 0
+            ? new Set(customPrims.map((s) => s.trim()).filter((s) => s.length > 0))
+            : new Set(base?.nativePrimitives ?? []);
+
+    const tensorSet =
+        customTensorOps !== undefined && customTensorOps.length > 0
+            ? new Set(customTensorOps.map((s) => s.trim()).filter((s) => s.length > 0))
+            : base?.nativeTensorOps !== undefined
+              ? new Set(base.nativeTensorOps)
+              : undefined;
+
+    // Ensure every nativeTensorOp is also included in nativePrimitives so canonicalization doesn't decompose it
+    if (tensorSet !== undefined) {
+        for (const op of tensorSet) primSet.add(op);
+    }
+
+    const preferredLayout =
+        (isConfig ? nameOrConfig.preferredLayout : undefined) ?? base?.preferredLayout;
+    const vectorWidth = (isConfig ? nameOrConfig.vectorWidth : undefined) ?? base?.vectorWidth;
+    const matrixTile = (isConfig ? nameOrConfig.matrixTile : undefined) ?? base?.matrixTile;
+
+    return {
+        name: name === "custom" ? "custom-isa" : `${base?.name ?? "custom"}-isa`,
+        description: `Custom ISA (${primSet.size} native primitives${tensorSet !== undefined ? `, ${tensorSet.size} native tensor ops` : ""})`,
+        nativePrimitives: primSet,
+        ...(tensorSet !== undefined ? { nativeTensorOps: tensorSet } : {}),
+        ...(preferredLayout !== undefined ? { preferredLayout } : {}),
+        ...(vectorWidth !== undefined ? { vectorWidth } : {}),
+        ...(matrixTile !== undefined ? { matrixTile } : {}),
+        ...(base?.defaultOptions !== undefined ? { defaultOptions: base.defaultOptions } : {}),
+    };
 }
 
 /**
@@ -305,7 +358,7 @@ export class ExplorerSession {
         overrides?: Partial<ExplorerConfig>,
     ): Partial<DecompositionOptions> {
         const cfg: ExplorerConfig = { ...this.config, ...(overrides ?? {}) };
-        const profile = resolveExplorerProfile(cfg.targetProfile);
+        const profile = resolveExplorerProfile(cfg);
         const schedule =
             cfg.schedulePreset !== undefined && cfg.schedulePreset !== "none"
                 ? Schedule.preset(cfg.schedulePreset)
@@ -372,7 +425,7 @@ export class ExplorerSession {
 
     public getOpportunities(): TransformationOpportunity[] {
         const opportunities: TransformationOpportunity[] = [];
-        const profile = resolveExplorerProfile(this.config.targetProfile);
+        const profile = resolveExplorerProfile(this.config);
         const recipeFilter = this.config.exactOnly ? { exactOnly: true } : undefined;
 
         const canonOpps = this.registry.findAllOpportunities(this.graph);
@@ -432,7 +485,7 @@ export class ExplorerSession {
     }
 
     public runPass(passName: ExplorerPassName): ExplorerPassRunResult {
-        const profile = resolveExplorerProfile(this.config.targetProfile);
+        const profile = resolveExplorerProfile(this.config);
         const recipeFilter = this.config.exactOnly ? { exactOnly: true } : undefined;
         const t0 = performance.now();
         let changed = false;
@@ -636,6 +689,8 @@ export function getExplorerProfileSummaries(): readonly {
     readonly preferredLayout?: PreferredLayout;
     readonly matrixTile?: readonly [number, number, number];
     readonly vectorWidth?: number;
+    readonly nativePrimitives: readonly string[];
+    readonly nativeTensorOps: readonly string[];
 }[] {
     const all: TargetProfile[] = [
         BUILTIN_TARGET_PROFILES["scalar-cgra"],
@@ -648,5 +703,7 @@ export function getExplorerProfileSummaries(): readonly {
         ...(p.preferredLayout !== undefined ? { preferredLayout: p.preferredLayout } : {}),
         ...(p.matrixTile !== undefined ? { matrixTile: p.matrixTile } : {}),
         ...(p.vectorWidth !== undefined ? { vectorWidth: p.vectorWidth } : {}),
+        nativePrimitives: Array.from(p.nativePrimitives).sort(),
+        nativeTensorOps: Array.from(p.nativeTensorOps ?? []).sort(),
     }));
 }

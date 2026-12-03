@@ -71,6 +71,39 @@ const QUICK_PASSES = [
     "DeadCodeElimination",
 ];
 
+const COMMON_ISA_OPS = [
+    "Add",
+    "Sub",
+    "Mul",
+    "Div",
+    "Max",
+    "Min",
+    "Abs",
+    "Neg",
+    "Sqrt",
+    "Exp",
+    "Relu",
+    "Sigmoid",
+    "Tanh",
+    "Softmax",
+    "MatMul",
+    "Gemm",
+    "Conv",
+    "Where",
+    "Equal",
+    "Greater",
+    "Less",
+    "Cast",
+    "Loop",
+    "If",
+    "Gather",
+    "ScatterElements",
+    "Slice",
+    "Reshape",
+    "Transpose",
+    "Pad",
+];
+
 const sectionCardStyle: CSSProperties = {
     background: "#232129",
     border: "1px solid #494554",
@@ -139,6 +172,12 @@ export default function TransformationOps({
         config?.matrixTile ? config.matrixTile.join(",") : "",
     );
     const [inputShapeTexts, setInputShapeTexts] = useState<Record<string, string>>({});
+    const [customIsaText, setCustomIsaText] = useState<string>(
+        config?.customNativePrimitives ? config.customNativePrimitives.join(", ") : "",
+    );
+    const [customTensorOpsText, setCustomTensorOpsText] = useState<string>(
+        config?.customNativeTensorOps ? config.customNativeTensorOps.join(", ") : "",
+    );
     const [selectedPass, setSelectedPass] = useState<string>("Canonicalization");
     const [pipelineReport, setPipelineReport] = useState<ExplorerPipelineRunResult | null>(
         null,
@@ -149,6 +188,12 @@ export default function TransformationOps({
         if (config) {
             setLocalConfig(config);
             setMatrixTileText(config.matrixTile ? config.matrixTile.join(",") : "");
+            setCustomIsaText(
+                config.customNativePrimitives ? config.customNativePrimitives.join(", ") : "",
+            );
+            setCustomTensorOpsText(
+                config.customNativeTensorOps ? config.customNativeTensorOps.join(", ") : "",
+            );
             if (config.specializeShapes?.inputShapes) {
                 const nextTexts: Record<string, string> = {};
                 for (const [k, dims] of Object.entries(config.specializeShapes.inputShapes)) {
@@ -210,6 +255,34 @@ export default function TransformationOps({
         return Object.keys(parsed).length > 0 ? parsed : undefined;
     };
 
+    const parseOpList = (text: string): string[] | undefined => {
+        const items = Array.from(
+            new Set(
+                text
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter((s) => s.length > 0),
+            ),
+        );
+        return items.length > 0 ? items : undefined;
+    };
+
+    const activeCustomIsaSet = new Set(parseOpList(customIsaText) ?? []);
+
+    const toggleCustomIsaOp = (opName: string) => {
+        const next = new Set(activeCustomIsaSet);
+        if (next.has(opName)) next.delete(opName);
+        else next.add(opName);
+        setCustomIsaText(Array.from(next).sort().join(", "));
+    };
+
+    const loadPresetIsa = (presetName: string) => {
+        const profile = getCachedSchemas().targetProfiles.find((p) => p.name === presetName);
+        if (!profile) return;
+        setCustomIsaText((profile.nativePrimitives ?? []).join(", "));
+        setCustomTensorOpsText((profile.nativeTensorOps ?? []).join(", "));
+    };
+
     const buildEffectiveConfig = (): ExplorerConfig => {
         const inputShapes = parseInputShapes();
         const defaultDim = localConfig.specializeShapes?.defaultDim;
@@ -221,10 +294,15 @@ export default function TransformationOps({
                   }
                 : undefined;
 
+        const customNativePrimitives = parseOpList(customIsaText);
+        const customNativeTensorOps = parseOpList(customTensorOpsText);
+
         return {
             ...localConfig,
             matrixTile: parseMatrixTile(matrixTileText),
             specializeShapes,
+            customNativePrimitives,
+            customNativeTensorOps,
         };
     };
 
@@ -408,6 +486,8 @@ export default function TransformationOps({
                                         presetPatch.vectorWidth = undefined;
                                         presetPatch.matrixTile = undefined;
                                         setMatrixTileText("");
+                                    } else if (profile === "custom" && customIsaText.trim().length === 0) {
+                                        loadPresetIsa("scalar-cgra");
                                     }
                                     void handleSyncConfig({ ...localConfig, ...presetPatch });
                                 }}
@@ -415,7 +495,8 @@ export default function TransformationOps({
                                 <option value="vector-dsp">vector-dsp (SIMD V=4)</option>
                                 <option value="matrix-npu">matrix-npu (NHWC + 4×4×4 + V=4)</option>
                                 <option value="scalar-cgra">scalar-cgra (Full scalar loops)</option>
-                                <option value="none">none (Manual pass options)</option>
+                                <option value="custom">custom (Custom ISA set)</option>
+                                <option value="none">none (No target profile)</option>
                             </select>
                         </label>
 
@@ -625,6 +706,115 @@ export default function TransformationOps({
                                 <option value="cgra-tiled">cgra-tiled</option>
                             </select>
                         </label>
+
+                        {/* Custom ISA (Native Primitives + Native Tensor Ops) */}
+                        <details open={localConfig.targetProfile === "custom" || activeCustomIsaSet.size > 0}>
+                            <summary
+                                style={{
+                                    cursor: "pointer",
+                                    fontWeight: 600,
+                                    color:
+                                        localConfig.targetProfile === "custom" || activeCustomIsaSet.size > 0
+                                            ? "#87e8de"
+                                            : "#b5b3bd",
+                                }}
+                            >
+                                Custom ISA{" "}
+                                {activeCustomIsaSet.size > 0
+                                    ? `(${activeCustomIsaSet.size} ops)`
+                                    : "(preset default)"}
+                            </summary>
+                            <div
+                                style={{
+                                    display: "flex",
+                                    flexDirection: "column",
+                                    gap: "6px",
+                                    marginTop: "6px",
+                                }}
+                            >
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
+                                    {(["scalar-cgra", "vector-dsp", "matrix-npu"] as const).map((p) => (
+                                        <button
+                                            key={p}
+                                            type="button"
+                                            onClick={() => loadPresetIsa(p)}
+                                            style={{
+                                                fontSize: "10px",
+                                                padding: "2px 6px",
+                                                background: "#2d2a3a",
+                                                borderColor: "#534c6b",
+                                                color: "#d3adf7",
+                                            }}
+                                        >
+                                            Copy {p}
+                                        </button>
+                                    ))}
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setCustomIsaText("");
+                                            setCustomTensorOpsText("");
+                                        }}
+                                        style={{
+                                            fontSize: "10px",
+                                            padding: "2px 6px",
+                                            background: "#302226",
+                                            borderColor: "#6e3b42",
+                                            color: "#ffccc7",
+                                        }}
+                                    >
+                                        Clear
+                                    </button>
+                                </div>
+
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: "3px" }}>
+                                    {COMMON_ISA_OPS.map((op) => {
+                                        const active = activeCustomIsaSet.has(op);
+                                        return (
+                                            <button
+                                                key={op}
+                                                type="button"
+                                                onClick={() => toggleCustomIsaOp(op)}
+                                                style={{
+                                                    fontSize: "10px",
+                                                    padding: "2px 6px",
+                                                    borderRadius: "999px",
+                                                    background: active ? "#134e4a" : "#1c1b22",
+                                                    borderColor: active ? "#14b8a6" : "#444050",
+                                                    color: active ? "#ccfbf1" : "#9f9da7",
+                                                    fontWeight: active ? 700 : 500,
+                                                }}
+                                            >
+                                                {op}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+
+                                <label style={{ fontSize: "11px" }}>
+                                    Native Primitives (skip Canonicalization)
+                                    <textarea
+                                        name="customNativePrimitives"
+                                        rows={2}
+                                        style={{ ...inputStyle, fontFamily: "monospace", fontSize: "11px" }}
+                                        placeholder="e.g. Add, Mul, Exp, Relu, Loop, Gather"
+                                        value={customIsaText}
+                                        onChange={(e) => setCustomIsaText(e.target.value)}
+                                    />
+                                </label>
+
+                                <label style={{ fontSize: "11px" }}>
+                                    Native Tensor Ops (also skip LoopLowering)
+                                    <input
+                                        name="customNativeTensorOps"
+                                        style={{ ...inputStyle, fontFamily: "monospace", fontSize: "11px" }}
+                                        placeholder="e.g. Transpose, Pad, Slice, Conv"
+                                        value={customTensorOpsText}
+                                        onChange={(e) => setCustomTensorOpsText(e.target.value)}
+                                    />
+                                </label>
+                            </div>
+                        </details>
 
                         <div
                             style={{
