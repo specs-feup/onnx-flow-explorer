@@ -394,44 +394,6 @@ export function createExplorerApp(options: ExplorerServerOptions = {}): Explorer
         }
     });
 
-    // Initial pre-transformation snapshot (for side-by-side Before/After comparison)
-    app.get("/api/sessions/:sessionId/initial", requireSession, (_req: Request, res: Response) => {
-        try {
-            const session = res.locals["session"] as ExplorerSession;
-            res.json({ success: true, name: session.name, ...session.getInitialSnapshot() });
-        } catch (error) {
-            res.status(500).json({ success: false, error: String(error) });
-        }
-    });
-
-    // Non-destructive validation diagnostics for Editor Mode
-    app.post("/api/sessions/:sessionId/validate", requireSession, (req: Request, res: Response) => {
-        try {
-            const rawBody = (req.body ?? {}) as {
-                graph?: UnifiedExplorerJson;
-            } & Partial<UnifiedExplorerJson>;
-            const cyJson = (rawBody.graph ?? rawBody) as UnifiedExplorerJson | undefined;
-            if (
-                cyJson === undefined ||
-                !Array.isArray(cyJson.elements.nodes) ||
-                !Array.isArray(cyJson.elements.edges)
-            ) {
-                res.status(400).json({
-                    success: false,
-                    error: "Invalid request payload: missing elements.nodes or elements.edges.",
-                });
-                return;
-            }
-            const report = validateCytoscapeGraph(cyJson);
-            res.json({ success: true, ...report });
-        } catch (error) {
-            res.status(500).json({
-                success: false,
-                error: error instanceof Error ? error.message : String(error),
-            });
-        }
-    });
-
     // Recompile edited Cytoscape graph back to OnnxGraph
     app.post("/api/sessions/:sessionId/compile", requireSession, (req: Request, res: Response) => {
         try {
@@ -476,6 +438,8 @@ export function createExplorerApp(options: ExplorerServerOptions = {}): Explorer
                     description: opp.description,
                     recipeName: opp.recipeName,
                     targetNodeId: opp.targetNodeId,
+                    ...(opp.passName !== undefined ? { passName: opp.passName } : {}),
+                    sourceNodeIds: opp.sourceNodeIds,
                 }));
                 res.json(opps);
             } catch (error) {
@@ -625,6 +589,8 @@ export function createExplorerApp(options: ExplorerServerOptions = {}): Explorer
                     directHistory: session.getNodeHistory(nodeId),
                     lineage: session.getNodeLineage(nodeId),
                     derivedNodes: session.getDerivedNodes(nodeId, true),
+                    sourceNodes: session.getSourceNodes(nodeId),
+                    undoCheck: session.canUndoNode(nodeId),
                 });
             } catch (error) {
                 res.status(500).json({ success: false, error: String(error) });
@@ -643,15 +609,72 @@ export function createExplorerApp(options: ExplorerServerOptions = {}): Explorer
                     res.status(400).json({ success: false, error: "Invalid stepIndex." });
                     return;
                 }
+                const body = (req.body ?? {}) as { cascade?: boolean };
+                const cascade = req.query["cascade"] === "true" || body.cascade === true;
+                if (cascade) {
+                    const patches = session.undoStepCascade(stepIndex);
+                    res.json({
+                        success: true,
+                        revertedCount: patches.length,
+                        patches,
+                        ...session.getState(),
+                    });
+                    return;
+                }
                 const check = session.canUndoStep(stepIndex);
                 if (!check.canUndo) {
                     res.status(409).json({
                         success: false,
                         error: check.reason ?? "Step cannot be selectively undone.",
+                        blockingStepIndices: check.blockingStepIndices,
+                        dependentStepIndices: session.getDependentSteps(stepIndex),
                     });
                     return;
                 }
                 const patch = session.undoStep(stepIndex);
+                res.json({ success: true, patch, ...session.getState() });
+            } catch (error) {
+                res.status(500).json({ success: false, error: String(error) });
+            }
+        },
+    );
+
+    app.post(
+        "/api/sessions/:sessionId/undo-node/:nodeId",
+        requireSession,
+        (req: Request, res: Response) => {
+            try {
+                const session = res.locals["session"] as ExplorerSession;
+                const nodeId = String(req.params["nodeId"] ?? "");
+                if (session.getNodeHistory(nodeId).length === 0) {
+                    res.status(404).json({
+                        success: false,
+                        error: `No recorded history steps found for node '${nodeId}'.`,
+                    });
+                    return;
+                }
+                const body = (req.body ?? {}) as { cascade?: boolean };
+                const cascade = req.query["cascade"] === "true" || body.cascade === true;
+                if (cascade) {
+                    const patches = session.undoNodeCascade(nodeId);
+                    res.json({
+                        success: true,
+                        revertedCount: patches.length,
+                        patches,
+                        ...session.getState(),
+                    });
+                    return;
+                }
+                const check = session.canUndoNode(nodeId);
+                if (!check.canUndo) {
+                    res.status(409).json({
+                        success: false,
+                        error: check.reason ?? `Node '${nodeId}' cannot be selectively undone.`,
+                        blockingStepIndices: check.blockingStepIndices,
+                    });
+                    return;
+                }
+                const patch = session.undoNode(nodeId);
                 res.json({ success: true, patch, ...session.getState() });
             } catch (error) {
                 res.status(500).json({ success: false, error: String(error) });

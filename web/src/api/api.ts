@@ -458,16 +458,32 @@ export async function fetchHistory(sessionId: string): Promise<ExplorerHistorySt
     return data.steps || [];
 }
 
-/** Selectively undoes a specific step index in the session history. */
+/** Selectively undoes a specific step index in the session history (optionally cascading). */
 export async function undoHistoryStep(
     sessionId: string,
     stepIndex: number,
+    options?: { cascade?: boolean },
 ): Promise<ExplorerGraphState> {
+    const query = options?.cascade === true ? "?cascade=true" : "";
     const response = await fetch(
-        `/api/sessions/${encodeURIComponent(sessionId)}/undo-step/${stepIndex}`,
+        `/api/sessions/${encodeURIComponent(sessionId)}/undo-step/${stepIndex}${query}`,
         { method: "POST" },
     );
     return parseJsonOrThrow<ExplorerGraphState>(response, `Failed to undo step #${stepIndex}`);
+}
+
+/** Selectively undoes the latest history step touching `nodeId` (optionally cascading). */
+export async function undoNodeHistory(
+    sessionId: string,
+    nodeId: string,
+    options?: { cascade?: boolean },
+): Promise<ExplorerGraphState> {
+    const query = options?.cascade === true ? "?cascade=true" : "";
+    const response = await fetch(
+        `/api/sessions/${encodeURIComponent(sessionId)}/undo-node/${encodeURIComponent(nodeId)}${query}`,
+        { method: "POST" },
+    );
+    return parseJsonOrThrow<ExplorerGraphState>(response, `Failed to undo node '${nodeId}'`);
 }
 
 /** Fetches direct history, transitive derivation lineage, and derived live nodes for a node ID. */

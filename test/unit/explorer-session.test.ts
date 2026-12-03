@@ -2,7 +2,13 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { describe, expect, it } from "vitest";
-import { validateGraph } from "@specs-feup/onnx-flow";
+import {
+    DataType,
+    GraphBuilder,
+    OnnxGraph,
+    TensorNode,
+    validateGraph,
+} from "@specs-feup/onnx-flow";
 import {
     EXPLORER_PASS_NAMES,
     ExplorerSession,
@@ -236,5 +242,125 @@ describe("SampleWorkloads & ExplorerSession", () => {
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }
+    });
+
+    it("supports recipeSelection strategy, multi-pass opportunities, and node/cascade selective undo", () => {
+        // 1. ISA-guided vs priority recipe selection on Tanh (Sinh+Cosh+Div native vs Sigmoid not native)
+        const buildTanhGraph = () => {
+            const g = OnnxGraph.create();
+            const b = new GraphBuilder(g, "t");
+            const x = b.createTensor("X", DataType.FLOAT, [4], "input");
+            const [y] = b.createOp("Tanh", [x], {}, [{ type: DataType.FLOAT, shape: [4] }]);
+            if (y.is(TensorNode)) y.as(TensorNode).setType("output");
+            return g;
+        };
+
+        const isaGuided = new ExplorerSession(buildTanhGraph(), "tanh_isa", {
+            targetProfile: "custom",
+            customNativePrimitives: ["Sinh", "Cosh", "Div", "Add", "Mul", "Constant"],
+            recipeSelection: "isa-guided",
+            exactOnly: false,
+        });
+        expect(isaGuided.toDecompositionOptions().recipeSelection).toBe("isa-guided");
+        const tanhId = Array.from(isaGuided.graph.getOperationNodes())[0].id;
+        const isaOpps = isaGuided
+            .getOpportunities()
+            .filter((o) => o.passName === "Canonicalization" && o.targetNodeId === tanhId);
+        expect(isaOpps.length).toBeGreaterThanOrEqual(2);
+        // ISA-guided prefers LowerTanhDiv over LowerTanhSigmoid when Sinh+Cosh+Div are native and Sigmoid is not
+        expect(isaOpps[0].recipeName).toBe("LowerTanhDiv");
+
+        const priority = new ExplorerSession(buildTanhGraph(), "tanh_prio", {
+            targetProfile: "custom",
+            customNativePrimitives: ["Sinh", "Cosh", "Div", "Add", "Mul", "Constant"],
+            recipeSelection: "priority",
+            exactOnly: false,
+        });
+        const prioTanhId = Array.from(priority.graph.getOperationNodes())[0].id;
+        const prioOpps = priority
+            .getOpportunities()
+            .filter((o) => o.passName === "Canonicalization" && o.targetNodeId === prioTanhId);
+        expect(prioOpps[0].recipeName).toBe("LowerTanhSigmoid");
+
+        // 2. DiscoverableGraphPass opportunities: ConvBnFolding + MatrixTileLowering + VectorLoopLowering
+        const cnn = findSampleWorkload("sample:cnn-conv-bn-relu")!;
+        const cnnSession = new ExplorerSession(cnn.build(), cnn.name, {
+            targetProfile: "matrix-npu",
+        });
+        const cnnOpps = cnnSession.getOpportunities();
+        expect(cnnOpps.some((o) => o.passName === "ConvBnFolding")).toBe(true);
+
+        const pw = findSampleWorkload("sample:pointwise-residual")!;
+        const pwSession = new ExplorerSession(pw.build(), pw.name, {
+            targetProfile: "matrix-npu",
+            specializeShapes: { defaultDim: 1 },
+        });
+        pwSession.runPass("SpecializeShapes");
+        pwSession.runPass("LayoutLegalization");
+        const pwOpps = pwSession.getOpportunities();
+        expect(pwOpps.some((o) => o.passName === "MatrixTileLowering")).toBe(true);
+        expect(pwOpps.some((o) => o.passName === "VectorLoopLowering")).toBe(true);
+
+        // 3. Selective undo on independent branches + cascade undo on dependent steps
+        const g = OnnxGraph.create();
+        const b = new GraphBuilder(g, "sh");
+        const x = b.createTensor("X", DataType.FLOAT, [4], "input");
+        const [t1] = b.createOp("Tanh", [x], {}, [{ type: DataType.FLOAT, shape: [4] }]);
+        const [t2] = b.createOp("Tanh", [x], {}, [{ type: DataType.FLOAT, shape: [4] }]);
+        if (t1.is(TensorNode)) t1.as(TensorNode).setType("output");
+        if (t2.is(TensorNode)) t2.as(TensorNode).setType("output");
+        const [tanhAId, tanhBId] = Array.from(g.getOperationNodes()).map((n) => n.id);
+
+        const session = new ExplorerSession(g, "shared_input", {
+            targetProfile: "custom",
+            customNativePrimitives: ["Add", "Sub", "Mul", "Div", "Exp", "Neg", "Constant"],
+            recipeSelection: "isa-guided",
+            exactOnly: false,
+        });
+        const oppA = session
+            .getOpportunities()
+            .find((o) => o.targetNodeId === tanhAId && o.recipeName === "LowerTanhDiv")!;
+        const oppB = session
+            .getOpportunities()
+            .find((o) => o.targetNodeId === tanhBId && o.recipeName === "LowerTanhDiv")!;
+        expect(session.applyOpportunity(oppA.id)).toBe(true);
+        expect(session.applyOpportunity(oppB.id)).toBe(true);
+
+        // Step 0 (tanhA) and Step 1 (tanhB) only share read-only input X -> step 0 is selectively undoable
+        const summary = session.getHistorySummary();
+        expect(summary.length).toBe(2);
+        expect(summary[0].canUndoStep).toBe(true);
+        expect(summary[0].blockingStepIndices).toEqual([]);
+        expect(summary[0].dependentStepIndices).toEqual([]);
+
+        // Derived node maps back to tanhA and can be undone via undoNode()
+        const derivedA = session.getDerivedNodes(tanhAId, true);
+        expect(derivedA.length).toBeGreaterThan(0);
+        expect(session.getSourceNodes(derivedA[0])).toContain(tanhAId);
+        expect(session.canUndoNode(derivedA[0]).canUndo).toBe(true);
+        session.undoNode(derivedA[0]);
+        expect(session.graph.getNodeById(tanhAId)).toBeDefined();
+        expect(session.graph.getNodeById(tanhBId)).toBeUndefined();
+
+        // Now create a dependent chain: Canonicalize tanhA via LowerTanhSigmoid -> lower Sigmoid
+        const oppSig = session
+            .getOpportunities()
+            .find((o) => o.targetNodeId === tanhAId && o.recipeName === "LowerTanhSigmoid")!;
+        expect(session.applyOpportunity(oppSig.id)).toBe(true);
+        const sigOpp = session
+            .getOpportunities()
+            .find((o) => o.passName === "Canonicalization" && o.recipeName === "LowerSigmoid")!;
+        expect(session.applyOpportunity(sigOpp.id)).toBe(true);
+
+        const stepSig = session
+            .getHistorySummary()
+            .find((s) => s.recipeName === "LowerTanhSigmoid")!;
+        expect(stepSig.canUndoStep).toBe(false);
+        expect(stepSig.dependentStepIndices.length).toBeGreaterThan(0);
+
+        const reverted = session.undoStepCascade(stepSig.index);
+        expect(reverted.length).toBe(2);
+        expect(session.graph.getNodeById(tanhAId)).toBeDefined();
+        expect(session.graph.getNodeById(tanhBId)).toBeUndefined();
     });
 });

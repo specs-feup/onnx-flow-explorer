@@ -42,6 +42,7 @@ import {
     type PassExecutionEntry,
     type PreferredLayout,
     type RawOnnxModel,
+    type RecipeSelectionStrategy,
     type SchedulePresetName,
     type SelectiveUndoCheck,
     type ShapeSpecializationOptions,
@@ -145,6 +146,8 @@ export interface ExplorerConfig {
     recurse: boolean;
     indexingMode: IndexingMode;
     exactOnly: boolean;
+    /** Recipe selection strategy (`"isa-guided"` by default when a target profile is active). */
+    recipeSelection?: RecipeSelectionStrategy | undefined;
     schedulePreset?: SchedulePresetName | "none";
     tileSize?: number | undefined;
     vectorWidth?: number | undefined;
@@ -194,6 +197,8 @@ export interface ExplorerHistoryStepSummary {
     readonly sourceOpTypes?: readonly string[];
     readonly actionsCount: number;
     readonly canUndoStep: boolean;
+    readonly blockingStepIndices: readonly number[];
+    readonly dependentStepIndices: readonly number[];
     readonly undoBlockReason?: string;
 }
 
@@ -221,6 +226,7 @@ export function resolveExplorerProfile(
     const name = isConfig ? nameOrConfig.targetProfile : nameOrConfig;
     const customPrims = isConfig ? nameOrConfig.customNativePrimitives : undefined;
     const customTensorOps = isConfig ? nameOrConfig.customNativeTensorOps : undefined;
+    const recipeSelection = isConfig ? nameOrConfig.recipeSelection : undefined;
     const hasCustomIsa =
         name === "custom" ||
         (customPrims !== undefined && customPrims.length > 0) ||
@@ -234,6 +240,9 @@ export function resolveExplorerProfile(
     }
 
     if (!hasCustomIsa) {
+        if (base !== undefined && recipeSelection !== undefined) {
+            return { ...base, recipeSelection };
+        }
         return base;
     }
 
@@ -267,6 +276,7 @@ export function resolveExplorerProfile(
         ...(preferredLayout !== undefined ? { preferredLayout } : {}),
         ...(vectorWidth !== undefined ? { vectorWidth } : {}),
         ...(matrixTile !== undefined ? { matrixTile } : {}),
+        ...(recipeSelection !== undefined ? { recipeSelection } : {}),
         ...(base?.defaultOptions !== undefined ? { defaultOptions: base.defaultOptions } : {}),
     };
 }
@@ -281,6 +291,7 @@ export class ExplorerSession {
     private redoDepth: number = 0;
     private initialOnnxJson: RawOnnxModel;
     private cachedInitialSnapshot?: ExplorerSnapshot;
+    private readonly customRecipes?: DecompositionRecipe[];
 
     public static async fromFile(
         filePath: string,
@@ -313,6 +324,9 @@ export class ExplorerSession {
     ) {
         initializeSchemaRegistry();
         this.config = { ...createDefaultExplorerConfig(), ...initialConfig };
+        if (customRecipes !== undefined) {
+            this.customRecipes = customRecipes;
+        }
         this.history = new HistoryManager(graph);
         this.registry = new TransformationRegistry(
             customRecipes ?? createDefaultCanonicalizationRecipes(),
@@ -377,6 +391,7 @@ export class ExplorerSession {
             ...(profile !== undefined ? { targetProfile: profile } : {}),
             ...(schedule !== undefined ? { schedule } : {}),
             ...(cfg.exactOnly ? { recipeFilter: { exactOnly: true } } : {}),
+            ...(cfg.recipeSelection !== undefined ? { recipeSelection: cfg.recipeSelection } : {}),
             ...(cfg.tileSize !== undefined && cfg.tileSize > 1 ? { tileSize: cfg.tileSize } : {}),
             ...(cfg.vectorWidth !== undefined && cfg.vectorWidth > 1
                 ? { vectorWidth: cfg.vectorWidth }
@@ -427,10 +442,55 @@ export class ExplorerSession {
         const opportunities: TransformationOpportunity[] = [];
         const profile = resolveExplorerProfile(this.config);
         const recipeFilter = this.config.exactOnly ? { exactOnly: true } : undefined;
+        const recipeSelection = this.config.recipeSelection;
+        const schedule =
+            this.config.schedulePreset !== undefined && this.config.schedulePreset !== "none"
+                ? Schedule.preset(this.config.schedulePreset).toConfig()
+                : undefined;
 
-        const canonOpps = this.registry.findAllOpportunities(this.graph);
-        opportunities.push(...canonOpps);
+        // 1. High-level algebraic/graph fusions (Conv + BatchNormalization)
+        opportunities.push(...new ConvBnFoldingPass().findOpportunities(this.graph));
 
+        // 2. Canonicalization opportunities (all matching recipes per op, ordered by target ISA / priority)
+        const canonPass = new CanonicalizationPass(this.customRecipes, {
+            loopLowering: false,
+            recurse: this.config.recurse,
+            ...(profile !== undefined ? { targetProfile: profile } : {}),
+            ...(recipeFilter !== undefined ? { recipeFilter } : {}),
+            ...(recipeSelection !== undefined ? { recipeSelection } : {}),
+            ...(schedule !== undefined ? { schedule } : {}),
+        });
+        opportunities.push(
+            ...canonPass.findOpportunities(this.graph, { allMatchingRecipes: true }),
+        );
+
+        // 3. Matrix-tile lowering opportunities (when matrixTile is configured or provided by profile)
+        const matrixTile = this.config.matrixTile ?? profile?.matrixTile;
+        if (matrixTile !== undefined) {
+            opportunities.push(
+                ...new MatrixTileLoweringPass({
+                    matrixTile,
+                    indexingMode: this.config.indexingMode,
+                    ...(profile !== undefined ? { targetProfile: profile } : {}),
+                    ...(schedule !== undefined ? { schedule } : {}),
+                }).findOpportunities(this.graph),
+            );
+        }
+
+        // 4. Vector SIMD loop lowering opportunities (when vectorWidth > 1)
+        const vectorWidth = this.config.vectorWidth ?? profile?.vectorWidth;
+        if (vectorWidth !== undefined && vectorWidth > 1) {
+            opportunities.push(
+                ...new VectorLoopLoweringPass({
+                    vectorWidth,
+                    fuse: this.config.fuse,
+                    indexingMode: this.config.indexingMode,
+                    ...(profile !== undefined ? { targetProfile: profile } : {}),
+                }).findOpportunities(this.graph),
+            );
+        }
+
+        // 5. Scalar single-op and fused loop lowering opportunities
         const singleOpMatcher = new LoopFusionMatcher({
             coalesce: this.config.coalesce,
             fuse: false,
@@ -438,6 +498,7 @@ export class ExplorerSession {
             useScanOutputs: this.config.useScanOutputs,
             ...(profile !== undefined ? { targetProfile: profile } : {}),
             ...(recipeFilter !== undefined ? { recipeFilter } : {}),
+            ...(recipeSelection !== undefined ? { recipeSelection } : {}),
         });
         opportunities.push(...singleOpMatcher.findOpportunities(this.graph));
 
@@ -450,11 +511,21 @@ export class ExplorerSession {
                 useScanOutputs: this.config.useScanOutputs,
                 ...(profile !== undefined ? { targetProfile: profile } : {}),
                 ...(recipeFilter !== undefined ? { recipeFilter } : {}),
+                ...(recipeSelection !== undefined ? { recipeSelection } : {}),
             });
             const fusedOpps = fusionMatcher
                 .findOpportunities(this.graph)
                 .filter((opp) => opp.targetNodeId.includes(","));
             opportunities.push(...fusedOpps);
+        }
+
+        // 6. Loop tiling opportunities (when tileSize > 1)
+        if (this.config.tileSize !== undefined && this.config.tileSize > 1) {
+            opportunities.push(
+                ...new LoopTilingPass({ tileSize: this.config.tileSize }).findOpportunities(
+                    this.graph,
+                ),
+            );
         }
 
         return opportunities;
@@ -465,18 +536,22 @@ export class ExplorerSession {
         const targetOpp = opps.find((o) => o.id === opportunityId);
         if (targetOpp === undefined) return false;
 
+        const targetGraph = targetOpp.targetGraph ?? this.graph;
         const builder = new TrackedGraphBuilder(
-            this.graph,
+            targetGraph,
             targetOpp.id,
             targetOpp.description,
-            "explorer_interactive",
+            targetOpp.scopeTag ?? "explorer_interactive",
         );
         targetOpp.apply(builder);
         this.history.pushPatch(
             builder.commitPatch({
-                passName: "ExplorerInteractive",
+                passName: targetOpp.passName ?? "ExplorerInteractive",
                 recipeName: targetOpp.recipeName,
-                sourceNodeIds: targetOpp.targetNodeId.split(","),
+                sourceNodeIds: targetOpp.sourceNodeIds,
+                ...(targetOpp.sourceOpTypes !== undefined
+                    ? { sourceOpTypes: targetOpp.sourceOpTypes }
+                    : {}),
             }),
         );
         this.redoDepth = 0;
@@ -509,11 +584,14 @@ export class ExplorerSession {
                 break;
             }
             case "Canonicalization":
-                changed = new CanonicalizationPass(undefined, {
+                changed = new CanonicalizationPass(this.customRecipes, {
                     loopLowering: this.config.loopLowering,
                     recurse: this.config.recurse,
                     ...(profile !== undefined ? { targetProfile: profile } : {}),
                     ...(recipeFilter !== undefined ? { recipeFilter } : {}),
+                    ...(this.config.recipeSelection !== undefined
+                        ? { recipeSelection: this.config.recipeSelection }
+                        : {}),
                 }).run(this.graph, this.history);
                 break;
             case "DeadCodeElimination":
@@ -536,9 +614,16 @@ export class ExplorerSession {
                 break;
             case "MatrixTileLowering": {
                 const tile = this.config.matrixTile ?? profile?.matrixTile ?? ([4, 4, 4] as const);
+                const schedule =
+                    this.config.schedulePreset !== undefined &&
+                    this.config.schedulePreset !== "none"
+                        ? Schedule.preset(this.config.schedulePreset).toConfig()
+                        : undefined;
                 changed = new MatrixTileLoweringPass({
                     matrixTile: tile,
                     indexingMode: this.config.indexingMode,
+                    ...(profile !== undefined ? { targetProfile: profile } : {}),
+                    ...(schedule !== undefined ? { schedule } : {}),
                 }).run(this.graph, this.history);
                 break;
             }
@@ -562,6 +647,9 @@ export class ExplorerSession {
                     recurse: this.config.recurse,
                     ...(profile !== undefined ? { targetProfile: profile } : {}),
                     ...(recipeFilter !== undefined ? { recipeFilter } : {}),
+                    ...(this.config.recipeSelection !== undefined
+                        ? { recipeSelection: this.config.recipeSelection }
+                        : {}),
                 }).run(this.graph, this.history);
                 break;
             case "LoopTiling": {
@@ -625,6 +713,7 @@ export class ExplorerSession {
         const patches = this.history.getHistory();
         return patches.map((p, index) => {
             const check = this.history.canUndoStep(index);
+            const dependentStepIndices = this.history.getDependentSteps(index);
             return {
                 index,
                 id: p.opportunityId,
@@ -639,6 +728,8 @@ export class ExplorerSession {
                     : {}),
                 actionsCount: p.actions.length,
                 canUndoStep: check.canUndo,
+                blockingStepIndices: check.blockingStepIndices,
+                dependentStepIndices,
                 ...(check.reason !== undefined ? { undoBlockReason: check.reason } : {}),
             };
         });
@@ -656,14 +747,48 @@ export class ExplorerSession {
         return this.history.getDerivedNodes(originalNodeId, liveOnly);
     }
 
+    public getSourceNodes(nodeId: string): string[] {
+        return this.history.getSourceNodes(nodeId);
+    }
+
     public canUndoStep(stepIndex: number): SelectiveUndoCheck {
         return this.history.canUndoStep(stepIndex);
     }
 
+    public getDependentSteps(stepIndex: number): number[] {
+        return this.history.getDependentSteps(stepIndex);
+    }
+
     public undoStep(stepIndex: number): MutationPatch {
         const patch = this.history.undoStep(stepIndex);
+        this.redoDepth++;
         inferShapes(this.graph);
         return patch;
+    }
+
+    public undoStepCascade(stepIndex: number): MutationPatch[] {
+        const patches = this.history.undoStepCascade(stepIndex);
+        this.redoDepth += patches.length;
+        inferShapes(this.graph);
+        return patches;
+    }
+
+    public canUndoNode(nodeId: string): SelectiveUndoCheck {
+        return this.history.canUndoNode(nodeId);
+    }
+
+    public undoNode(nodeId: string): MutationPatch {
+        const patch = this.history.undoNode(nodeId);
+        this.redoDepth++;
+        inferShapes(this.graph);
+        return patch;
+    }
+
+    public undoNodeCascade(nodeId: string): MutationPatch[] {
+        const patches = this.history.undoNodeCascade(nodeId);
+        this.redoDepth += patches.length;
+        inferShapes(this.graph);
+        return patches;
     }
 
     public getOutputOnnxJson(): RawOnnxModel {

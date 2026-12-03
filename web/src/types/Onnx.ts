@@ -204,6 +204,7 @@ export interface ExplorerConfig {
     recurse: boolean;
     indexingMode: "pointer" | "radix";
     exactOnly: boolean;
+    recipeSelection?: "isa-guided" | "priority";
     schedulePreset?: "none" | "flat-loops" | "sfu-loops" | "cgra-tiled";
     tileSize?: number;
     vectorWidth?: number;
@@ -321,6 +322,8 @@ export interface ExplorerHistoryStepSummary {
     sourceOpTypes?: string[];
     actionsCount: number;
     canUndoStep: boolean;
+    blockingStepIndices?: number[];
+    dependentStepIndices?: number[];
     undoBlockReason?: string;
 }
 
@@ -335,12 +338,20 @@ export interface NodeHistoryEntry {
     sourceOpTypes: string[];
 }
 
+export interface SelectiveUndoCheck {
+    canUndo: boolean;
+    blockingStepIndices: number[];
+    reason?: string;
+}
+
 export interface NodeLineageResponse {
     success: boolean;
     nodeId: string;
     directHistory: NodeHistoryEntry[];
     lineage: NodeHistoryEntry[];
     derivedNodes: string[];
+    sourceNodes?: string[];
+    undoCheck?: SelectiveUndoCheck;
 }
 
 export interface SampleWorkloadInfo {

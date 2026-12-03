@@ -342,4 +342,146 @@ describe("ExplorerServer REST API", () => {
         const [session] = Array.from(handle.sessions.values());
         expect(session.name).toBe("init_softmax.json");
     });
+
+    it("supports cascade undo-step, undo-node, and enriched opportunity/lineage metadata via REST", async () => {
+        const handle = createExplorerApp();
+        const { server, base } = await listenEphemeral(handle);
+        cleanups.push(async () => {
+            handle.clearTimers();
+            await new Promise<void>((r) => server.close(() => r()));
+        });
+
+        const created = (await (
+            await fetch(`${base}/api/sessions`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    sampleId: "sample:cnn-conv-bn-relu",
+                    config: { targetProfile: "scalar-cgra", exactOnly: false },
+                }),
+            })
+        ).json()) as { sessionId: string };
+        const sid = created.sessionId;
+
+        // Opportunities include passName and sourceNodeIds (including ConvBnFolding)
+        const opps = (await (
+            await fetch(`${base}/api/sessions/${sid}/opportunities`)
+        ).json()) as Array<{
+            id: string;
+            passName?: string;
+            recipeName: string;
+            targetNodeId: string;
+            sourceNodeIds?: string[];
+        }>;
+        const foldOpp = opps.find((o) => o.passName === "ConvBnFolding");
+        expect(foldOpp).toBeDefined();
+        expect(Array.isArray(foldOpp?.sourceNodeIds)).toBe(true);
+        const convNodeId = foldOpp!.sourceNodeIds![0];
+
+        // Apply ConvBnFolding (step 0), then lower the folded Conv via LoopLowering (step 1)
+        expect(
+            (
+                await fetch(
+                    `${base}/api/sessions/${sid}/apply/${encodeURIComponent(foldOpp!.id)}`,
+                    {
+                        method: "POST",
+                    },
+                )
+            ).status,
+        ).toBe(200);
+
+        const afterFoldOpps = (await (
+            await fetch(`${base}/api/sessions/${sid}/opportunities`)
+        ).json()) as Array<{
+            id: string;
+            targetNodeId: string;
+            recipeName: string;
+            sourceNodeIds?: string[];
+        }>;
+        const convLoopOpp = afterFoldOpps.find(
+            (o) =>
+                o.targetNodeId === convNodeId || (o.sourceNodeIds?.includes(convNodeId) ?? false),
+        );
+        expect(convLoopOpp).toBeDefined();
+        expect(
+            (
+                await fetch(
+                    `${base}/api/sessions/${sid}/apply/${encodeURIComponent(convLoopOpp!.id)}`,
+                    { method: "POST" },
+                )
+            ).status,
+        ).toBe(200);
+
+        // Step 0 is now blocked by Step 1 -> 409 with blockingStepIndices & dependentStepIndices
+        const blockedResp = await fetch(`${base}/api/sessions/${sid}/undo-step/0`, {
+            method: "POST",
+        });
+        expect(blockedResp.status).toBe(409);
+        const blockedBody = (await blockedResp.json()) as {
+            success: boolean;
+            blockingStepIndices: number[];
+            dependentStepIndices: number[];
+        };
+        expect(blockedBody.success).toBe(false);
+        expect(blockedBody.blockingStepIndices).toContain(1);
+        expect(blockedBody.dependentStepIndices).toContain(1);
+
+        // Lineage exposes sourceNodes & undoCheck
+        const lineageBody = (await (
+            await fetch(`${base}/api/sessions/${sid}/lineage/${encodeURIComponent(convNodeId)}`)
+        ).json()) as {
+            success: boolean;
+            sourceNodes: string[];
+            undoCheck: { canUndo: boolean };
+        };
+        expect(lineageBody.success).toBe(true);
+        expect(Array.isArray(lineageBody.sourceNodes)).toBe(true);
+        expect(typeof lineageBody.undoCheck.canUndo).toBe("boolean");
+
+        // undo-node returns 404 for unknown node
+        expect(
+            (
+                await fetch(`${base}/api/sessions/${sid}/undo-node/nonexistent_node_id`, {
+                    method: "POST",
+                })
+            ).status,
+        ).toBe(404);
+
+        // Cascade undo on step 0 reverts both dependent steps cleanly
+        const cascadeResp = await fetch(`${base}/api/sessions/${sid}/undo-step/0?cascade=true`, {
+            method: "POST",
+        });
+        expect(cascadeResp.status).toBe(200);
+        const cascadeBody = (await cascadeResp.json()) as {
+            success: boolean;
+            revertedCount: number;
+            historyCount: number;
+        };
+        expect(cascadeBody.success).toBe(true);
+        expect(cascadeBody.revertedCount).toBe(2);
+        expect(cascadeBody.historyCount).toBe(0);
+
+        // Re-apply ConvBnFolding and undo it via POST /undo-node/:nodeId
+        expect(
+            (
+                await fetch(
+                    `${base}/api/sessions/${sid}/apply/${encodeURIComponent(foldOpp!.id)}`,
+                    {
+                        method: "POST",
+                    },
+                )
+            ).status,
+        ).toBe(200);
+        const undoNodeResp = await fetch(
+            `${base}/api/sessions/${sid}/undo-node/${encodeURIComponent(convNodeId)}`,
+            { method: "POST" },
+        );
+        expect(undoNodeResp.status).toBe(200);
+        const undoNodeBody = (await undoNodeResp.json()) as {
+            success: boolean;
+            historyCount: number;
+        };
+        expect(undoNodeBody.success).toBe(true);
+        expect(undoNodeBody.historyCount).toBe(0);
+    });
 });
